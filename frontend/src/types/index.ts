@@ -1,0 +1,202 @@
+// Domain types mirror Rohtas_ERP_Database_Design_Document.md 1:1
+// so the frontend and the eventual .NET DTOs stay in sync.
+
+export type Role = 'SuperAdmin' | 'Admin' | 'Staff' | 'Accountant'
+
+export interface School {
+  id: string
+  name: string
+  address?: string
+  directorName?: string
+  directorPhone?: string
+  principalName?: string
+  principalPhone?: string
+  location?: string
+  email?: string
+  academicYearStartMonth: number
+  currentAcademicYear: string
+  status: 'Active' | 'Suspended'
+}
+
+export interface AuthUser {
+  id: string
+  username: string
+  role: Role
+  schoolId: string | null
+  schoolName?: string
+  remarks?: string
+}
+
+export interface ClassRoom {
+  id: string
+  schoolId: string
+  name: string
+  sortOrder: number
+}
+
+export interface Student {
+  id: string
+  schoolId: string
+  admissionNo: number
+  name: string
+  classId: string
+  className: string
+  dob?: string
+  fatherName?: string
+  motherName?: string
+  gender?: 'Male' | 'Female' | 'Other'
+  address?: string
+  village?: string
+  contactNo?: string
+  transportOpted: boolean
+  transportArea?: string
+  admissionFee?: number
+  previousSchool?: string
+  tcNumber?: string
+  birthCertificateSubmitted?: boolean
+  aadhaarSubmitted?: boolean
+  remarks?: string
+  admissionDate?: string
+  status: 'Active' | 'Left' | 'Alumni'
+}
+
+export interface TransportFee {
+  id: string
+  schoolId: string
+  area: string
+  monthlyFee: number
+  notes?: string
+}
+
+export interface FeeStructure {
+  id: string
+  schoolId: string
+  classId: string
+  className: string
+  monthlyTuitionFee: number
+  notes?: string
+}
+
+export interface FeeStatus {
+  studentId: string
+  academicYear: string
+  totalDue: number
+  totalPaid: number
+  balance: number
+}
+
+export type ChargeTypeName = 'Tuition' | 'Transport' | 'Exam Fee' | 'Uniform' | 'Books' | 'Other'
+
+export interface ChargeType {
+  id: string
+  name: ChargeTypeName
+  isRecurringMonthly: boolean
+}
+
+export interface ChargeRule {
+  id: string
+  schoolId: string
+  classId: string | null
+  className: string
+  chargeTypeId: string
+  chargeTypeName: ChargeTypeName
+  monthIndex: number
+  amount: number
+  mandatory: boolean
+  remarks?: string
+  academicYear: string
+}
+
+export interface StudentCharge {
+  id: string
+  schoolId: string
+  studentId: string
+  chargeTypeId: string
+  chargeTypeName: ChargeTypeName
+  date?: string
+  description?: string
+  remarks?: string
+  amount: number
+  dueDate: string
+  academicYear: string
+  status: 'Active' | 'Voided'
+}
+
+export type PaymentMode = 'Cash' | 'UPI' | 'Cheque' | 'Bank Transfer'
+
+export interface PaymentAllocation {
+  id: string
+  studentChargeId: string
+  chargeTypeName: ChargeTypeName
+  amountApplied: number
+}
+
+export interface Payment {
+  id: string
+  schoolId: string
+  studentId: string
+  studentName: string
+  admissionNo: number
+  className: string
+  receiptNo: string
+  paymentDate: string
+  amountReceived: number
+  concessionGiven: number
+  mode: PaymentMode
+  receivedBy: string
+  remarks?: string
+  status: 'Active' | 'Voided'
+  allocations: PaymentAllocation[]
+}
+
+export interface AuditLogEntry {
+  id: string
+  schoolId: string
+  tableName: string
+  recordId: string
+  field?: string
+  oldValue?: string
+  newValue?: string
+  changedBy: string
+  changedAt: string
+  reason?: string
+}
+
+export interface AppUser {
+  id: string
+  schoolId: string | null
+  username: string
+  role: Role
+  active: boolean
+  lastLogin?: string
+  remarks?: string
+}
+
+export interface ExecutiveDashboardData {
+  totalDue: number
+  totalCollected: number
+  totalBalance: number
+  studentCount: number
+  collectionByMonth: { month: string; collected: number; due: number }[]
+  collectionByClass: { className: string; collected: number; due: number }[]
+}
+
+export interface DefaulterRow {
+  studentId: string
+  admissionNo: number
+  name: string
+  className: string
+  contactNo?: string
+  balance: number
+}
+
+export interface ConcessionRow {
+  id: string
+  studentName: string
+  admissionNo: number
+  className: string
+  paymentDate: string
+  amount: number
+  reason?: string
+  approvedBy: string
+}

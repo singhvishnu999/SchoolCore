@@ -1,0 +1,13 @@
+{
+  "dependencies": {
+    "postgresql1": {
+      "restored": true,
+      "restoreTime": "2026-07-25T10:35:59.2167148Z"
+    },
+    "secrets1": {
+      "restored": true,
+      "restoreTime": "2026-07-25T10:35:52.2062702Z"
+    }
+  },
+  "parameters": {}
+}

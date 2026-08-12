@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-ledger-line;
+  }
+  body {
+    @apply antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+  }
+  :focus-visible {
+    outline: 2px solid #c89b3c;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .stamp-badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tracking-wide uppercase shadow-stamp;
+  }
+  .card {
+    @apply rounded-lg border border-ledger-line bg-white shadow-stamp;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-md bg-ledger-ink px-4 py-2 text-sm font-semibold text-ledger-paper transition hover:bg-ledger-inkLight disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-md border border-ledger-ink px-4 py-2 text-sm font-semibold text-ledger-ink transition hover:bg-ledger-ink hover:text-ledger-paper;
+  }
+  .btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-md bg-ledger-gold px-4 py-2 text-sm font-semibold text-ledger-ink transition hover:bg-ledger-goldDark;
+  }
+  .field-label {
+    @apply block text-xs font-semibold uppercase tracking-wide text-ledger-muted mb-1;
+  }
+  .field-input {
+    @apply w-full rounded-md border border-ledger-line bg-white px-3 py-2 text-sm text-ledger-slate focus:border-ledger-gold focus:ring-1 focus:ring-ledger-gold;
+  }
+  .table-ledger th {
+    @apply text-left text-xs font-semibold uppercase tracking-wide text-ledger-muted px-4 py-2 border-b border-ledger-line;
+  }
+  .table-ledger td {
+    @apply px-4 py-2.5 text-sm border-b border-ledger-line/60;
+  }
+  .table-ledger tr:hover td {
+    @apply bg-ledger-paperDark/60;
+  }
+}

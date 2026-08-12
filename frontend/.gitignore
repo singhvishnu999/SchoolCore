@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+.DS_Store
+*.tsbuildinfo
+
+# .NET backend artifacts
+backend/SchoolFeeBackend/bin
+backend/SchoolFeeBackend/obj
