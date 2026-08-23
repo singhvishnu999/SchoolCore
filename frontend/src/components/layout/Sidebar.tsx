@@ -31,6 +31,7 @@ const navItems: NavItem[] = [
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const { user } = useAuth()
+  const brandName = user?.role === 'SuperAdmin' ? 'SCHOOL CORE' : user?.schoolName ?? 'SCHOOL CORE'
 
   return (
     <aside className={cx(
@@ -38,8 +39,8 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       isOpen ? 'translate-x-0' : '-translate-x-full',
     )}>
       <div className="px-6 py-6 border-b border-white/10">
-        <p className="font-display text-lg font-semibold tracking-tight">SCHOOL CORE</p>
-        <p className="text-xs text-ledger-paper/60 mt-0.5">{user?.schoolName ?? 'Fee Management'}</p>
+        <p className="font-display text-lg font-semibold tracking-tight">{brandName}</p>
+        <p className="text-xs text-ledger-paper/60 mt-0.5">Fee Management</p>
       </div>
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
         {navItems

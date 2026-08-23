@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SchoolFeeBackend")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+415d7261d58196f59eb7ca39a8382fd25e86b524")]
 [assembly: System.Reflection.AssemblyProductAttribute("SchoolFeeBackend")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SchoolFeeBackend")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

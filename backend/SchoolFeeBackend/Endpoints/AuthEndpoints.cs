@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Application.Services;
+using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
 using SchoolFeeBackend.Infrastructure;
 
@@ -40,19 +42,25 @@ public static class AuthEndpoints
         .WithName("Login")
         .WithTags("Authentication");
 
-        app.MapGet("/api/auth/me", (ClaimsPrincipal user) =>
+        app.MapGet("/api/auth/me", async Task<IResult> (ClaimsPrincipal user, SchoolFeeContext db) =>
         {
             if (user.Identity?.IsAuthenticated != true)
             {
                 return Results.Unauthorized();
             }
 
+            var schoolId = user.FindFirstValue("schoolId");
+            var schoolName = schoolId is null ? null : await db.Schools
+                .Where(school => school.Id == schoolId)
+                .Select(school => school.Name)
+                .SingleOrDefaultAsync();
+
             var authUser = new AuthUserDto(
                 user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? string.Empty,
                 user.Identity.Name ?? user.FindFirstValue("unique_name") ?? string.Empty,
                 user.FindFirstValue(ClaimTypes.Role) ?? "Staff",
-                user.FindFirstValue("schoolId"),
-                null);
+                schoolId,
+                schoolName);
 
             return Results.Ok(new { user = authUser });
         })
