@@ -32,7 +32,8 @@ public static class ChargeRuleEndpoints
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
             return Results.Created("/api/charge-rules", await service.CreateChargeRuleAsync(effectiveSchoolId, request));
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPut("/charge-rules/{id}", async (string id, ChargeRuleCreateRequest request, ChargeRuleService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -49,14 +50,16 @@ public static class ChargeRuleEndpoints
             }
             var updated = await service.UpdateChargeRuleAsync(id, effectiveSchoolId, request);
             return updated is not null ? Results.Ok(updated) : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapDelete("/charge-rules/{id}", async (string id, ChargeRuleService service, ClaimsPrincipal userPrincipal) =>
         {
             var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
             var deleted = await service.DeleteChargeRuleAsync(id, schoolClaim);
             return deleted ? Results.NoContent() : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapGet("/charge-types", async (ChargeRuleService service) => Results.Ok(await service.GetChargeTypesAsync()));
 
@@ -69,13 +72,16 @@ public static class ChargeRuleEndpoints
 
             var created = await service.CreateChargeTypeAsync(request);
             return Results.Created($"/api/charge-types/{created.Id}", created);
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapDelete("/charge-types/{id}", async (string id, ChargeRuleService service) =>
         {
             var deleted = await service.DeleteChargeTypeAsync(id);
             return deleted ? Results.NoContent() : Results.NotFound();
-        });
+        })
+        // Charge types are shared by every school, so only a SuperAdmin may delete them.
+        .RequireAuthorization("RequireSuperAdmin");
 
         return app;
     }

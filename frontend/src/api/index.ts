@@ -7,10 +7,6 @@ export const auth = {
   login: (username: string, password: string) => apiClient.post('/auth/login', { username, password }).then((r) => r.data),
   getCurrentUser: () => apiClient.get('/auth/me').then((r) => r.data),
   logout: () => apiClient.post('/auth/logout').then((r) => r.data),
-
-  // Forgot/reset password
-  forgotPassword: (username: string) => apiClient.post('/auth/forgot-password', { username }).then((r) => r.data),
-  resetPassword: (input: { token: string; newPassword: string }) => apiClient.post('/auth/reset-password', input).then((r) => r.data),
 }
 
 export const studentsApi = {

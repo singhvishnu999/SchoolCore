@@ -49,6 +49,12 @@ export function StudentsPage() {
     queryFn: () => studentsApi.list({ search: search || undefined, classId: classId || undefined, schoolId: user?.role === 'SuperAdmin' ? schoolId || undefined : undefined }),
   })
 
+  // GET /students ignores the schoolId query param (it scopes only by the caller's claim), so a
+  // SuperAdmin's school filter must be applied client-side.
+  const visibleStudents = user?.role === 'SuperAdmin' && schoolId
+    ? students?.filter((s: { schoolId: string }) => s.schoolId === schoolId)
+    : students
+
   const selectedTransport = transportationFees?.find((f) => f.area === transportArea)
   const selectedFeeStructure = feeStructures?.find((f) => f.classId === selectedClassId)
 
@@ -362,7 +368,7 @@ export function StudentsPage() {
           <LoadingBlock />
         ) : isError ? (
           <ErrorState title="Students unavailable" hint={error?.message ?? 'Server is unreachable. Please refresh or try again.'} onRetry={() => refetch()} />
-        ) : !students?.length ? (
+        ) : !visibleStudents?.length ? (
           <EmptyState title="No students found" hint="Try a different search or class filter." />
         ) : (
           <table className="w-full table-ledger">
@@ -378,7 +384,7 @@ export function StudentsPage() {
               </tr>
             </thead>
             <tbody>
-              {students.map((s) => (
+              {visibleStudents.map((s) => (
                 <tr key={s.id}>
                   <td className="font-mono text-ledger-muted">{s.admissionNo}</td>
                   <td className="font-medium text-ledger-ink">{s.name}</td>

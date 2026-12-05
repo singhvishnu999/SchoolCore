@@ -33,7 +33,7 @@ export function Topbar({ title, onToggleSidebar }: { title: string; onToggleSide
   }, [])
 
   return (
-    <header className="flex items-center justify-between border-b border-ledger-line bg-ledger-paper/95 backdrop-blur px-4 py-4 sm:px-6 sticky top-0 z-10">
+    <header className="flex items-center justify-between border-b border-ledger-line bg-ledger-paper/95 backdrop-blur px-4 py-4 sm:px-6 sticky top-0 z-10 print:hidden">
       <div className="flex items-center gap-3">
         <button
           type="button"

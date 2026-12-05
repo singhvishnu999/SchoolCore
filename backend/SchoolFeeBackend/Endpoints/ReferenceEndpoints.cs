@@ -16,7 +16,14 @@ public static class ReferenceEndpoints
         {
             var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await referenceService.GetSchoolsAsync(roleClaim, schoolId));
+            var schools = await referenceService.GetSchoolsAsync(roleClaim, schoolId);
+            // Only a SuperAdmin may list every school; all other roles see only their own school.
+            if (roleClaim != "SuperAdmin")
+            {
+                schools = schools.Where(s => s.Id == schoolId).ToList();
+            }
+
+            return Results.Ok(schools);
         });
 
         api.MapPost("/schools", async (SchoolCreateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
@@ -35,7 +42,7 @@ public static class ReferenceEndpoints
         {
             var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
             var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && schoolClaim != id)
+            if (roleClaim != "SuperAdmin" && !(roleClaim == "Admin" && schoolClaim == id))
             {
                 return Results.Forbid();
             }
@@ -87,7 +94,8 @@ public static class ReferenceEndpoints
             {
                 return Results.Forbid();
             }
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPut("/students/classes/{id}", async (string id, ClassRoomUpdateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
@@ -102,7 +110,8 @@ public static class ReferenceEndpoints
             {
                 return Results.Forbid();
             }
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapDelete("/students/classes/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
@@ -121,7 +130,8 @@ public static class ReferenceEndpoints
             {
                 return Results.Conflict(new { message = ex.Message });
             }
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

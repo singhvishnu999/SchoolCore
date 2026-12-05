@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { AuthUser, Role } from '@/types'
 import { auth } from '@/api'
 import { clearAuthStorage, LOGOUT_EVENT } from '@/lib/authStorage'
@@ -16,6 +17,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const queryClient = useQueryClient()
 
   useEffect(() => {
     let active = true
@@ -44,16 +46,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    const handleLogout = () => setUser(null)
+    // Drop cached server data so the next user (possibly another school) never sees it.
+    const handleLogout = () => {
+      queryClient.clear()
+      setUser(null)
+    }
     window.addEventListener(LOGOUT_EVENT, handleLogout)
     return () => window.removeEventListener(LOGOUT_EVENT, handleLogout)
-  }, [])
+  }, [queryClient])
 
   async function login(username: string, password: string) {
     try {
       const { user: loggedInUser } = await auth.login(username, password)
+      queryClient.clear()
       setUser(loggedInUser as AuthUser)
     } catch (error: any) {
+      const status = error?.problem?.status ?? error?.original?.response?.status ?? error?.response?.status
+      if (status === 429) {
+        throw new Error('Too many failed login attempts. Please wait 10 minutes and try again.')
+      }
       const message = error?.problem?.detail || error?.validation?.message || 'Invalid username or password.'
       throw new Error(message)
     }

@@ -103,6 +103,7 @@ export function StudentLedgerPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['student', id, 'ledger'] })
       queryClient.invalidateQueries({ queryKey: ['student', id, 'fee-status'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       setShowAddCharge(false)
       setChargeTypeId('')
       setDescription('')
@@ -206,7 +207,7 @@ export function StudentLedgerPage() {
         </div>
         <div className="flex gap-3">
           <div className="text-right">
-            <p className="text-xs uppercase tracking-wide text-ledger-muted">Balance Due</p>
+            <p className="text-xs uppercase tracking-wide text-ledger-muted">Due to Date</p>
             <p className={`font-display text-2xl font-semibold ${feeStatus && feeStatus.balance > 0 ? 'text-ledger-rust' : 'text-ledger-moss'}`}>
               {feeStatus ? formatCurrency(feeStatus.balance) : '—'}
             </p>
@@ -464,7 +465,7 @@ export function StudentLedgerPage() {
                       addChargeMutation.mutate()
                       if (makeClassRule && student) {
                         const selected = chargeTypes?.find((t) => t.id === chargeTypeId)
-                        createRuleMutation.mutate({ classId: student.classId, className: student.className, chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', monthIndex: ruleMonthIndex, amount, mandatory: true, remarks: description, academicYear: ruleAcademicYear })
+                        createRuleMutation.mutate({ schoolId: student.schoolId, classId: student.classId, className: student.className, chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', monthIndex: ruleMonthIndex, amount, mandatory: true, remarks: description, academicYear: ruleAcademicYear })
                       }
                     }} className="btn-gold">{addChargeMutation.isPending ? 'Saving…' : 'Add Charge'}</button>
                   </div>

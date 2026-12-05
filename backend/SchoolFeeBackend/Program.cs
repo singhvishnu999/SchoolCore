@@ -1,6 +1,8 @@
 using System.Text;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +51,18 @@ if (string.IsNullOrWhiteSpace(jwtKey))
     throw new InvalidOperationException("A JWT signing key is required.");
 }
 
+// HS256 requires a key of at least 256 bits.
+if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
+{
+    throw new InvalidOperationException("The JWT signing key must be at least 32 bytes long.");
+}
+
+// The development key is committed to source control; never accept it outside Development.
+if (!builder.Environment.IsDevelopment() && jwtKey == "SchoolFeeBackendSuperSecretKey123!")
+{
+    throw new InvalidOperationException("The development JWT signing key must not be used outside Development. Configure Jwt:Key (e.g. via the Jwt__Key environment variable).");
+}
+
 var jwtSettings = new JwtSettings
 {
     Key = jwtKey,
@@ -74,6 +88,34 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             }
 
             return Task.CompletedTask;
+        },
+        // Reject tokens for accounts that were deleted, deactivated, or whose role/school changed after the token was issued.
+        OnTokenValidated = async context =>
+        {
+            var principal = context.Principal;
+            var userId = principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (principal is null || string.IsNullOrWhiteSpace(userId))
+            {
+                context.Fail("The token does not identify a user.");
+                return;
+            }
+
+            var db = context.HttpContext.RequestServices.GetRequiredService<SchoolFeeContext>();
+            var account = await db.AppUsers
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.Active, u.Role, u.SchoolId })
+                .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+
+            var tokenSchoolId = principal.FindFirstValue("schoolId");
+            var accountSchoolId = string.IsNullOrWhiteSpace(account?.SchoolId) ? null : account!.SchoolId;
+            if (account is null
+                || !account.Active
+                || account.Role != principal.FindFirstValue(ClaimTypes.Role)
+                || accountSchoolId != (string.IsNullOrWhiteSpace(tokenSchoolId) ? null : tokenSchoolId))
+            {
+                context.Fail("The account for this token is no longer valid.");
+            }
         }
     };
     options.TokenValidationParameters = new TokenValidationParameters
@@ -91,6 +133,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 
 builder.Services.AddAuthorization(options =>
 {
+    // Services treat a missing school id as "all schools", so every non-SuperAdmin caller must carry a school claim.
+    options.DefaultPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context =>
+            context.User.IsInRole("SuperAdmin")
+            || !string.IsNullOrWhiteSpace(context.User.FindFirst("schoolId")?.Value))
+        .Build();
+
     options.AddPolicy("RequireAdminOrSuperAdmin", policy =>
         policy.RequireAuthenticatedUser().RequireRole("Admin", "SuperAdmin"));
 
@@ -132,6 +182,18 @@ app.UseExceptionHandler(errorApp =>
             return;
         }
 
+        // Malformed/missing request bodies (thrown by minimal APIs in Development, and by e.g. oversized form reads) are
+        // client errors: keep their 4xx status instead of reporting a 500.
+        if (exception is BadHttpRequestException badRequestException)
+        {
+            context.Response.StatusCode = badRequestException.StatusCode;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                errors = new { general = new[] { "The request is missing required data or is malformed." } }
+            });
+            return;
+        }
+
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
         await context.Response.WriteAsJsonAsync(new
         {
@@ -161,7 +223,20 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
     db.Database.Migrate();
-    SeedData.Initialize(db);
+    if (app.Environment.IsDevelopment())
+    {
+        // Demo school, fake students/payments and well-known test accounts: local development only.
+        SeedData.Initialize(db);
+    }
+    else
+    {
+        // Production: never seed demo data or hard-coded credentials; optionally bootstrap one SuperAdmin from configuration.
+        SeedData.EnsureBootstrapSuperAdmin(
+            db,
+            app.Configuration,
+            scope.ServiceProvider.GetRequiredService<PasswordService>(),
+            scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
+    }
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName }));
@@ -178,3 +253,6 @@ app.MapAuditLogEndpoints();
 app.MapUserEndpoints();
 
 app.Run();
+
+// Exposes the implicit Program class to WebApplicationFactory<Program> in SchoolFeeBackend.Tests.
+public partial class Program { }

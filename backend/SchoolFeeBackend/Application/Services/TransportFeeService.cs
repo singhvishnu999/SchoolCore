@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
@@ -21,6 +22,12 @@ public class TransportFeeService
 
     public async Task<TransportFeeDto> CreateTransportFeeAsync(string schoolId, TransportFeeCreateRequest request)
     {
+        // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
+        if (request.MonthlyFee < 0)
+        {
+            throw new ValidationException("Monthly fee cannot be negative.");
+        }
+
         var fee = new TransportFee
         {
             SchoolId = schoolId,
@@ -38,6 +45,11 @@ public class TransportFeeService
     {
         var fee = await _db.TransportFees.FindAsync(id);
         if (fee is null) return null;
+
+        if (request.MonthlyFee < 0)
+        {
+            throw new ValidationException("Monthly fee cannot be negative.");
+        }
 
         fee.Area = request.Area;
         fee.MonthlyFee = request.MonthlyFee;

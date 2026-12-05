@@ -15,7 +15,8 @@ public static class AuditLogEndpoints
             var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
             return Results.Ok(await service.GetAuditLogEntriesAsync(roleClaim, schoolId));
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
         return app;
     }
 }

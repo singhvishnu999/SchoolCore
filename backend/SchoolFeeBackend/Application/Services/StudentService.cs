@@ -67,6 +67,8 @@ public class StudentService
             throw new ArgumentException("SchoolId is required to create a student.", nameof(schoolId));
         }
 
+        var classRoom = await GetSchoolClassAsync(schoolId, request.ClassId);
+
         await ValidateStudentUniquenessAsync(schoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName);
 
         var student = new Student
@@ -74,8 +76,8 @@ public class StudentService
             SchoolId = schoolId,
             AdmissionNo = request.AdmissionNo,
             Name = request.Name,
-            ClassId = request.ClassId,
-            ClassName = request.ClassName,
+            ClassId = classRoom.Id,
+            ClassName = classRoom.Name,
             TransportOpted = request.TransportOpted,
             TransportArea = request.TransportArea,
             AdmissionFee = request.AdmissionFee,
@@ -95,9 +97,11 @@ public class StudentService
             Status = request.Status,
         };
 
+        // Student and its generated charges are saved in a single SaveChanges call so that
+        // they are committed atomically (no student without charges on partial failure).
         _db.Students.Add(student);
-        await _db.SaveChangesAsync();
         await GenerateStudentChargesAsync(student, request);
+        await _db.SaveChangesAsync();
         return student;
     }
 
@@ -109,12 +113,14 @@ public class StudentService
             return null;
         }
 
+        var classRoom = await GetSchoolClassAsync(student.SchoolId, request.ClassId);
+
         await ValidateStudentUniquenessAsync(student.SchoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName, student.Id);
 
         student.AdmissionNo = request.AdmissionNo;
         student.Name = request.Name;
-        student.ClassId = request.ClassId;
-        student.ClassName = request.ClassName;
+        student.ClassId = classRoom.Id;
+        student.ClassName = classRoom.Name;
         student.TransportOpted = request.TransportOpted;
         student.TransportArea = request.TransportArea;
         student.AdmissionFee = request.AdmissionFee;
@@ -145,11 +151,16 @@ public class StudentService
             return false;
         }
 
-        var charges = _db.StudentCharges.Where(c => c.StudentId == id);
-        _db.StudentCharges.RemoveRange(charges);
+        // Never hard-delete financial records (payments/receipts and their allocations) as a side effect
+        // of removing a student. Students with payment history should be marked Inactive instead.
+        var hasPayments = await _db.Payments.AnyAsync(p => p.StudentId == id);
+        if (hasPayments)
+        {
+            throw new InvalidOperationException("This student has payment records and cannot be deleted. Mark the student as Inactive instead.");
+        }
 
-        var payments = _db.Payments.Where(p => p.StudentId == id);
-        _db.Payments.RemoveRange(payments);
+        var charges = await _db.StudentCharges.Where(c => c.StudentId == id).ToListAsync();
+        _db.StudentCharges.RemoveRange(charges);
 
         _db.Students.Remove(student);
         await _db.SaveChangesAsync();
@@ -188,7 +199,7 @@ public class StudentService
         }
 
         var message = "Student already exists: " + string.Join(" ", conflictMessages);
-        _db.StudentDuplicateLogs.Add(new StudentDuplicateLog
+        var duplicateLog = new StudentDuplicateLog
         {
             SchoolId = schoolId,
             AdmissionNo = admissionNo,
@@ -196,10 +207,31 @@ public class StudentService
             FatherName = fatherName,
             MotherName = motherName,
             ErrorMessage = message,
-        });
-        await _db.SaveChangesAsync();
+        };
+        _db.StudentDuplicateLogs.Add(duplicateLog);
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Logging the duplicate attempt is best-effort; a failure here must not replace the
+            // duplicate error or leave a failed entity tracked that breaks later saves (e.g. during import).
+            _db.Entry(duplicateLog).State = EntityState.Detached;
+        }
 
         throw new InvalidOperationException(message);
+    }
+
+    private async Task<ClassRoom> GetSchoolClassAsync(string schoolId, string classId)
+    {
+        var classRoom = await _db.ClassRooms.FirstOrDefaultAsync(c => c.Id == classId && c.SchoolId == schoolId);
+        if (classRoom is null)
+        {
+            throw new InvalidOperationException("The selected class does not exist for this school.");
+        }
+
+        return classRoom;
     }
 
     private static bool IsIdentityMatch(Student student, string normalizedName, string normalizedFatherName, string normalizedMotherName)
@@ -219,11 +251,25 @@ public class StudentService
     private async Task GenerateStudentChargesAsync(Student student, StudentCreateRequest request)
     {
         var school = await _db.Schools.FindAsync(student.SchoolId);
-        var startMonth = school?.AcademicYearStartMonth ?? 4;
-        var academicStart = GetAcademicYearStartDate(DateTime.UtcNow, startMonth);
-        var academicYear = GetAcademicYearText(academicStart);
+        var startMonth = school?.AcademicYearStartMonth is >= 1 and <= 12 ? school.AcademicYearStartMonth : 4;
+        DateTime academicStart;
+        string academicYear;
+        if (!string.IsNullOrWhiteSpace(school?.CurrentAcademicYear)
+            && int.TryParse(school.CurrentAcademicYear.Split('-', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(), out var startYear)
+            && startYear is >= 1900 and <= 9999)
+        {
+            // Use the school's configured academic year so generated charges match the AcademicYear
+            // used by charge rules and bulk tuition generation (e.g. "2026-2027").
+            academicStart = new DateTime(startYear, startMonth, 1);
+            academicYear = school.CurrentAcademicYear;
+        }
+        else
+        {
+            academicStart = GetAcademicYearStartDate(DateTime.UtcNow, startMonth);
+            academicYear = GetAcademicYearText(academicStart);
+        }
 
-        var feeStructure = await _db.FeeStructures.FirstOrDefaultAsync(f => f.ClassId == student.ClassId);
+        var feeStructure = await _db.FeeStructures.FirstOrDefaultAsync(f => f.SchoolId == student.SchoolId && f.ClassId == student.ClassId);
         var charges = new List<StudentCharge>();
 
         if (feeStructure is not null)
@@ -248,7 +294,7 @@ public class StudentService
 
         if (student.TransportOpted && !string.IsNullOrWhiteSpace(student.TransportArea))
         {
-            var transportFee = await _db.TransportFees.FirstOrDefaultAsync(t => t.Area == student.TransportArea);
+            var transportFee = await _db.TransportFees.FirstOrDefaultAsync(t => t.SchoolId == student.SchoolId && t.Area == student.TransportArea);
             if (transportFee is not null)
             {
                 for (var index = 1; index <= 12; index++)
@@ -288,7 +334,7 @@ public class StudentService
         }
 
         var rules = await _db.ChargeRules
-            .Where(r => r.AcademicYear == academicYear && (r.ClassId == null || r.ClassId == student.ClassId))
+            .Where(r => r.SchoolId == student.SchoolId && r.AcademicYear == academicYear && (r.ClassId == null || r.ClassId == student.ClassId))
             .ToListAsync();
 
         foreach (var rule in rules)
@@ -311,7 +357,6 @@ public class StudentService
         if (charges.Any())
         {
             _db.StudentCharges.AddRange(charges);
-            await _db.SaveChangesAsync();
         }
     }
 

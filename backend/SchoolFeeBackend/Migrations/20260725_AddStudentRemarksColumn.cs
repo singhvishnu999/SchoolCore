@@ -10,7 +10,7 @@ namespace SchoolFeeBackend.Migrations
     {
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql(@"ALTER TABLE ""Students"" ADD COLUMN IF NOT EXISTS ""Remarks"" text;");
+            migrationBuilder.Sql(@"ALTER TABLE IF EXISTS ""Students"" ADD COLUMN IF NOT EXISTS ""Remarks"" text;");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)

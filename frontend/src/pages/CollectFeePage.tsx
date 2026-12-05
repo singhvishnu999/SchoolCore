@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm, Controller } from 'react-hook-form'
@@ -62,14 +62,16 @@ export function CollectFeePage() {
     enabled: !!studentId,
   })
 
+  // Voided payments no longer settle anything (backend excludes them from fee-status and FIFO allocation).
   const allocationByChargeId = selectedLedger?.payments
+    .filter((payment) => payment.status === 'Active')
     .flatMap((payment) => payment.allocations)
     .reduce((totals: Record<string, number>, allocation) => {
       totals[allocation.studentChargeId] = (totals[allocation.studentChargeId] ?? 0) + allocation.amountApplied
       return totals
     }, {} as Record<string, number>) ?? {}
 
-  const dueCharges = selectedLedger?.charges
+  const outstandingCharges = selectedLedger?.charges
     .filter((charge) => charge.status === 'Active')
     .map((charge) => {
       const amountPaid = allocationByChargeId[charge.id] ?? 0
@@ -77,6 +79,23 @@ export function CollectFeePage() {
       return { ...charge, remaining }
     })
     .filter((charge) => charge.remaining > 0) ?? []
+
+  // The whole year's charges exist up front; only those due by today (UTC date, same as the backend's fee-status)
+  // are "due now". Advance payments are still accepted up to the total outstanding, upcoming charges included.
+  const today = new Date().toISOString().slice(0, 10)
+  const isDueNow = (dueDate?: string) => !dueDate || !/^\d{4}-\d{2}-\d{2}/.test(dueDate) || dueDate.slice(0, 10) <= today
+  const dueCharges = outstandingCharges.filter((charge) => isDueNow(charge.dueDate))
+  const totalOutstanding = outstandingCharges.reduce((sum, charge) => sum + charge.remaining, 0)
+  const dueNowTotal = dueCharges.reduce((sum, charge) => sum + charge.remaining, 0)
+  const upcomingTotal = totalOutstanding - dueNowTotal
+
+  // Concessions are restricted to Admin/SuperAdmin by the backend.
+  const canGiveConcession = user?.role === 'Admin' || user?.role === 'SuperAdmin'
+
+  const amountReceived = Number(watch('amountReceived')) || 0
+  const concessionGiven = canGiveConcession ? Number(watch('concessionGiven')) || 0 : 0
+  const exceedsOutstanding = !!selectedLedger && amountReceived + concessionGiven > totalOutstanding
+  const advanceAmount = Math.min(amountReceived + concessionGiven, totalOutstanding) - dueNowTotal
 
   const dueByType = dueCharges.reduce((totals: Record<string, number>, charge) => {
     totals[charge.chargeTypeName] = (totals[charge.chargeTypeName] ?? 0) + charge.remaining
@@ -99,7 +118,7 @@ export function CollectFeePage() {
       paymentsApi.create({
         studentId: values.studentId,
         amountReceived: values.amountReceived,
-        concessionGiven: values.concessionGiven,
+        concessionGiven: canGiveConcession ? values.concessionGiven : 0,
         mode: values.mode,
         remarks: values.remarks,
         receivedBy: user?.username ?? 'unknown',
@@ -132,10 +151,30 @@ export function CollectFeePage() {
   })
 
   const [apiErrors, setApiErrors] = useState<string[] | null>(null)
+  // Synchronous guard: mutation.isPending only updates after a re-render, so a fast double click
+  // (or Enter + click) could otherwise post the same payment twice.
+  const submittingRef = useRef(false)
+
+  const onSubmit = handleSubmit(async (values) => {
+    if (submittingRef.current) return
+    if (exceedsOutstanding) {
+      // The backend rejects anything it cannot allocate; say so before posting.
+      setApiErrors([`Amount${canGiveConcession ? ' plus concession' : ''} exceeds the total outstanding (${formatCurrency(totalOutstanding)}), including upcoming charges.`])
+      return
+    }
+    submittingRef.current = true
+    try {
+      await mutation.mutateAsync(values)
+    } catch {
+      // handled in onError
+    } finally {
+      submittingRef.current = false
+    }
+  })
 
   return (
     <div className="max-w-2xl">
-      <form onSubmit={handleSubmit((v) => mutation.mutate(v))} className="card p-6 space-y-5">
+      <form onSubmit={onSubmit} className="card p-6 space-y-5">
         <div>
           <label className="field-label">Find student</label>
           <input
@@ -174,17 +213,20 @@ export function CollectFeePage() {
                 <p className="text-xs text-ledger-muted">Father: {selectedStudent.fatherName ?? '—'} · Mother: {selectedStudent.motherName ?? '—'}</p>
               </div>
               <div className="text-right">
-                <p className="text-xs uppercase tracking-wide text-ledger-muted">Total Due</p>
+                <p className="text-xs uppercase tracking-wide text-ledger-muted">Due Now</p>
                 <p className="font-display text-xl font-semibold text-ledger-rust">
                   {feeStatus ? formatCurrency(feeStatus.balance) : <LoadingBlock label="" />}
                 </p>
+                {selectedLedger && upcomingTotal > 0 && (
+                  <p className="text-xs text-ledger-muted">Total outstanding (incl. upcoming): {formatCurrency(totalOutstanding)}</p>
+                )}
               </div>
             </div>
-            {dueCharges.length ? (
+            {outstandingCharges.length ? (
               <div className="mt-4 space-y-4 text-sm text-ledger-muted">
                 <div>
                   <p className="font-semibold text-ledger-ink">Due charges</p>
-                  <p className="text-xs">Breakdown of the selected student’s outstanding balance by fee type.</p>
+                  <p className="text-xs">Breakdown of what is due to date by fee type. Upcoming charges can be paid in advance.</p>
                 </div>
                 <div className="grid gap-2">
                   {orderedDueTypes.map((type) => (
@@ -194,10 +236,18 @@ export function CollectFeePage() {
                     </div>
                   ))}
                 </div>
-                <div className="border-t border-ledger-line pt-3 text-sm text-ledger-ink">
+                <div className="border-t border-ledger-line pt-3 space-y-1 text-sm text-ledger-ink">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="font-medium">Total due</span>
-                    <span className="font-mono">{feeStatus ? formatCurrency(feeStatus.balance) : '-'}</span>
+                    <span className="font-medium">Due now</span>
+                    <span className="font-mono">{formatCurrency(dueNowTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 text-ledger-muted">
+                    <span>Upcoming (not yet due)</span>
+                    <span className="font-mono">{formatCurrency(upcomingTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-medium">Total outstanding</span>
+                    <span className="font-mono">{formatCurrency(totalOutstanding)}</span>
                   </div>
                 </div>
               </div>
@@ -212,11 +262,18 @@ export function CollectFeePage() {
             <label className="field-label">Amount Received</label>
             <input type="number" step="1" className="field-input" {...register('amountReceived')} />
             {errors.amountReceived && <p className="text-xs text-ledger-rust mt-1">{errors.amountReceived.message}</p>}
+            {exceedsOutstanding ? (
+              <p className="text-xs text-ledger-rust mt-1">Exceeds total outstanding of {formatCurrency(totalOutstanding)}.</p>
+            ) : advanceAmount > 0 ? (
+              <p className="text-xs text-ledger-muted mt-1">{formatCurrency(advanceAmount)} will be applied in advance to upcoming charges.</p>
+            ) : null}
           </div>
-          <div>
-            <label className="field-label">Concession</label>
-            <input type="number" step="1" className="field-input" {...register('concessionGiven')} />
-          </div>
+          {canGiveConcession && (
+            <div>
+              <label className="field-label">Concession</label>
+              <input type="number" step="1" className="field-input" {...register('concessionGiven')} />
+            </div>
+          )}
         </div>
 
         <div>
@@ -242,8 +299,8 @@ export function CollectFeePage() {
 
         {apiErrors && <ValidationSummary errors={apiErrors} />}
 
-        <button type="submit" disabled={isSubmitting || !studentId} className="btn-gold w-full">
-          {isSubmitting ? 'Recording…' : 'Collect Fee & Generate Receipt'}
+        <button type="submit" disabled={isSubmitting || mutation.isPending || !studentId} className="btn-gold w-full">
+          {isSubmitting || mutation.isPending ? 'Recording…' : 'Collect Fee & Generate Receipt'}
         </button>
         <p className="text-xs text-ledger-muted text-center">
           Applies FIFO against the oldest outstanding charges first — tuition, transport, exam fee, and extra charges are settled automatically in due-date order.

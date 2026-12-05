@@ -35,7 +35,8 @@ public static class FeeStructureEndpoints
                 return Results.BadRequest(new { errors = new { classId = new[] { "A fee structure already exists for this class." } } });
             }
             return Results.Created("/api/fee-structures", await service.CreateFeeStructureAsync(effectiveSchoolId, request));
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
         api.MapPut("/fee-structures/{id}", async (string id, FeeStructureUpdateRequest request, FeeStructureService service, ClaimsPrincipal userPrincipal) =>
         {
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
@@ -50,13 +51,15 @@ public static class FeeStructureEndpoints
             {
                 return Results.BadRequest(new { errors = new { classId = new[] { ex.Message } } });
             }
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
         api.MapDelete("/fee-structures/{id}", async (string id, FeeStructureService service, ClaimsPrincipal userPrincipal) =>
         {
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
             var deleted = await service.DeleteFeeStructureAsync(id, schoolId);
             return deleted ? Results.NoContent() : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

@@ -15,6 +15,13 @@ public static class AuthEndpoints
     {
         app.MapPost("/api/auth/login", async Task<IResult> (LoginRequest request, AuthService authService, RateLimitService rateLimitService, HttpContext httpContext, JwtSettings jwtSettings) =>
         {
+            // DataAnnotations on positional record parameters are not enforced, so bound the input here
+            // (it is used as a rate-limit key and written to the audit log).
+            if (request.Username?.Length > 100 || request.Password?.Length > 100)
+            {
+                return Results.Unauthorized();
+            }
+
             var key = $"login:{request.Username?.Trim().ToLowerInvariant() ?? "unknown"}";
             if (!rateLimitService.IsAllowed(key))
             {

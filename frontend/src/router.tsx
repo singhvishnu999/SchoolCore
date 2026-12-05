@@ -1,6 +1,6 @@
-import { createBrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, type RouteObject } from 'react-router-dom'
 import { AppShell } from '@/components/layout/AppShell'
-import { ProtectedRoute } from '@/components/common/Guards'
+import { ProtectedRoute, RoleGuard } from '@/components/common/Guards'
 import { LoginPage } from '@/pages/LoginPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { StudentsPage } from '@/pages/StudentsPage'
@@ -18,7 +18,8 @@ import { ExtraChargesPage } from '@/pages/ExtraChargesPage'
 import { SchoolsPage } from '@/pages/SchoolsPage'
 import { UsersPage } from '@/pages/UsersPage'
 
-export const router = createBrowserRouter([
+// Exported separately so tests can mount the real route tree in a memory router.
+export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
   {
     element: <ProtectedRoute />,
@@ -29,12 +30,12 @@ export const router = createBrowserRouter([
           { path: '/', element: <DashboardPage /> },
           { path: '/students', element: <StudentsPage /> },
           { path: '/students/import', element: <ImportStudentsPage /> },
-          { path: '/transport-fees', element: <TransportFeesPage /> },
-          { path: '/fee-structures', element: <FeeStructuresPage /> },
+          { path: '/transport-fees', element: <RoleGuard roles={['SuperAdmin', 'Admin']}><TransportFeesPage /></RoleGuard> },
+          { path: '/fee-structures', element: <RoleGuard roles={['SuperAdmin', 'Admin']}><FeeStructuresPage /></RoleGuard> },
           { path: '/students/:id', element: <StudentLedgerPage /> },
           { path: '/extra-charges', element: <ExtraChargesPage /> },
           { path: '/schools', element: <SchoolsPage /> },
-          { path: '/collect-fee', element: <CollectFeePage /> },
+          { path: '/collect-fee', element: <RoleGuard roles={['SuperAdmin', 'Admin', 'Staff']}><CollectFeePage /></RoleGuard> },
           { path: '/receipts/:id', element: <ReceiptPage /> },
           { path: '/defaulters', element: <DefaultersPage /> },
           { path: '/concessions', element: <ConcessionsPage /> },
@@ -46,4 +47,5 @@ export const router = createBrowserRouter([
     ],
   },
 ]
-)
+
+export const router = createBrowserRouter(routes)

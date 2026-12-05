@@ -31,7 +31,8 @@ public static class UserEndpoints
                 request = request with { SchoolId = schoolClaim };
             }
 
-            if (roleClaim != "SuperAdmin" && request.Role == "SuperAdmin")
+            // UserService trims the role, so compare the trimmed value (" SuperAdmin" must not slip past this check).
+            if (roleClaim != "SuperAdmin" && request.Role?.Trim() == "SuperAdmin")
             {
                 return Results.Forbid();
             }

@@ -16,7 +16,8 @@ public class ReferenceService
 
     public Task<List<SchoolDto>> GetSchoolsAsync(string? requesterRole, string? requesterSchoolId)
         => _db.Schools
-            .Where(s => requesterRole != "Admin" || s.Id == requesterSchoolId)
+            // Only a SuperAdmin may list every school; Admin and Staff only see their own school.
+            .Where(s => requesterRole == "SuperAdmin" || s.Id == requesterSchoolId)
             .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status))
             .ToListAsync();
 
@@ -76,9 +77,9 @@ public class ReferenceService
             throw new ArgumentException("SchoolId is required to create a class.");
         }
 
-        var targetSchoolId = schoolId ?? request.SchoolId!;
+        var targetSchoolId = string.IsNullOrWhiteSpace(schoolId) ? request.SchoolId! : schoolId;
 
-        if (requesterRole == "Admin" && targetSchoolId != requesterSchoolId)
+        if (requesterRole != "SuperAdmin" && targetSchoolId != requesterSchoolId)
         {
             throw new UnauthorizedAccessException();
         }
@@ -100,7 +101,7 @@ public class ReferenceService
         var classroom = await _db.ClassRooms.FindAsync(id);
         if (classroom is null) return null;
 
-        if (requesterRole == "Admin" && classroom.SchoolId != requesterSchoolId)
+        if (requesterRole != "SuperAdmin" && classroom.SchoolId != requesterSchoolId)
         {
             throw new UnauthorizedAccessException();
         }
@@ -116,36 +117,28 @@ public class ReferenceService
         var classroom = await _db.ClassRooms.FindAsync(id);
         if (classroom is null) return false;
 
-        if (requesterRole == "Admin" && classroom.SchoolId != requesterSchoolId)
+        if (requesterRole != "SuperAdmin" && classroom.SchoolId != requesterSchoolId)
         {
             throw new UnauthorizedAccessException();
         }
 
+        // Deleting a class must never cascade into students and their charges/payments (financial records),
+        // regardless of role. Students have to be moved to another class first.
+        var hasStudents = await _db.Students.AnyAsync(s => s.ClassId == id);
+        if (hasStudents)
+        {
+            throw new InvalidOperationException("This class cannot be deleted because students are assigned to it. Move the students to another class first.");
+        }
+
         if (requesterRole != "SuperAdmin")
         {
-            var hasStudents = await _db.Students.AnyAsync(s => s.ClassId == id);
             var hasFeeStructures = await _db.FeeStructures.AnyAsync(f => f.ClassId == id);
             var hasChargeRules = await _db.ChargeRules.AnyAsync(c => c.ClassId == id);
 
-            if (hasStudents || hasFeeStructures || hasChargeRules)
+            if (hasFeeStructures || hasChargeRules)
             {
                 throw new InvalidOperationException("This class cannot be deleted because it is in use by students, fee structures, or charge rules.");
             }
-        }
-
-        var relatedStudents = await _db.Students.Where(s => s.ClassId == id).ToListAsync();
-        if (relatedStudents.Count > 0)
-        {
-            var studentIds = relatedStudents.Select(s => s.Id).ToList();
-            var relatedCharges = await _db.StudentCharges.Where(c => studentIds.Contains(c.StudentId)).ToListAsync();
-            var relatedPayments = await _db.Payments.Where(p => studentIds.Contains(p.StudentId)).ToListAsync();
-            var paymentIds = relatedPayments.Select(p => p.Id).ToList();
-            var relatedAllocations = await _db.PaymentAllocations.Where(a => paymentIds.Contains(a.PaymentId) || relatedCharges.Select(c => c.Id).Contains(a.StudentChargeId)).ToListAsync();
-
-            _db.PaymentAllocations.RemoveRange(relatedAllocations);
-            _db.Payments.RemoveRange(relatedPayments);
-            _db.StudentCharges.RemoveRange(relatedCharges);
-            _db.Students.RemoveRange(relatedStudents);
         }
 
         var relatedFeeStructures = await _db.FeeStructures.Where(f => f.ClassId == id).ToListAsync();

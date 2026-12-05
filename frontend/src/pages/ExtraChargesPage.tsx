@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { RoleGuard } from '@/components/common/Guards'
+import { useConfirm } from '@/components/common/ConfirmDialog'
 import { LoadingBlock } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
 
 
 export function ExtraChargesPage() {
   const queryClient = useQueryClient()
+  const confirm = useConfirm()
   const [studentId, setStudentId] = useState('')
   const [chargeTypeId, setChargeTypeId] = useState('')
   const [amount, setAmount] = useState(0)
@@ -73,7 +75,8 @@ export function ExtraChargesPage() {
       const defaultAcademicYear = schools?.find((item: any) => item.id === selectedStudent?.schoolId)?.currentAcademicYear ?? ''
       setAcademicYear(defaultAcademicYear)
       queryClient.invalidateQueries({ queryKey: ['students'] })
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (err: any) => {
       setMessage(null)
@@ -84,7 +87,6 @@ export function ExtraChargesPage() {
   const updateChargeMutation = useMutation({
     mutationFn: () => studentsApi.updateCharge(studentId, editChargeId!, {
       description: editDescription || undefined,
-      date: editDate || undefined,
       remarks: editRemarks || undefined,
       amount: editAmount,
       dueDate: editDate,
@@ -97,7 +99,8 @@ export function ExtraChargesPage() {
       setEditDate('')
       setEditDescription('')
       setEditRemarks('')
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (err: any) => {
       setMessage(null)
@@ -109,7 +112,8 @@ export function ExtraChargesPage() {
     mutationFn: (chargeId: string) => studentsApi.deleteCharge(studentId, chargeId),
     onSuccess: () => {
       setMessage('Charge deleted successfully.')
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: () => {
       setMessage(null)
@@ -176,7 +180,7 @@ export function ExtraChargesPage() {
 
           <div className="flex flex-wrap gap-3">
             <button
-              disabled={!studentId || (!editChargeId && (!chargeTypeId || amount <= 0 || !dueDate)) || (editChargeId ? updateChargeMutation.isPending : addChargeMutation.isPending)}
+              disabled={!studentId || (editChargeId ? (editAmount <= 0 || !editDate) : (!chargeTypeId || amount <= 0 || !dueDate)) || (editChargeId ? updateChargeMutation.isPending : addChargeMutation.isPending)}
               onClick={() => editChargeId ? updateChargeMutation.mutate() : addChargeMutation.mutate()}
               className="btn-gold"
             >
@@ -226,7 +230,11 @@ export function ExtraChargesPage() {
                       }}>
                         Edit
                       </button>
-                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={() => deleteChargeMutation.mutate(charge.id)}>
+                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={async () => {
+                        if (await confirm('Delete this charge from the student ledger? This cannot be undone.')) {
+                          deleteChargeMutation.mutate(charge.id)
+                        }
+                      }}>
                         Delete
                       </button>
                     </td>

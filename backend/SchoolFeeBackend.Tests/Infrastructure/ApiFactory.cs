@@ -1,0 +1,135 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SchoolFeeBackend.Data;
+
+namespace SchoolFeeBackend.Tests.Infrastructure;
+
+/// <summary>
+/// Hosts the real API in-process against a throwaway Postgres database. Created once per test run (collection fixture):
+/// startup applies all EF migrations to the empty database and runs the Development demo seed, then one client per
+/// seeded role logs in once (the login rate limiter is per username and process-wide) and is reused by every test.
+/// </summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    public const string SuperAdminUser = "vishnu.admin";
+    public const string SuperAdminPassword = "Super@2026!";
+    public const string AdminUser = "admin.rps";
+    public const string AdminPassword = "Admin@2026!";
+    public const string StaffUser = "staff.meena";
+    public const string StaffPassword = "Staff@2026!";
+    public const string SeedSchoolId = "sch-rohtas";
+
+    private const string ConnectionStringKey = "ConnectionStrings:DefaultConnection";
+    private const string ConnectionStringEnvironmentKey = "ConnectionStrings__DefaultConnection";
+
+    private readonly TestDatabase _database = new();
+    private string? _previousEnvironmentConnectionString;
+
+    public HttpClient SuperAdmin { get; private set; } = default!;
+    public HttpClient Admin { get; private set; } = default!;
+    public HttpClient Staff { get; private set; } = default!;
+
+    public string DatabaseName => _database.Name;
+
+    public async Task InitializeAsync()
+    {
+        await _database.CreateAsync();
+        try
+        {
+            await StartAsync();
+        }
+        catch
+        {
+            await _database.DropAsync();
+            throw;
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        // Program.cs reads the connection string from builder.Configuration before Build(). Environment variables
+        // are loaded by WebApplication.CreateBuilder after appsettings*.json, so this override always wins; UseSetting
+        // below (command-line-level precedence) is applied too, as a second guard.
+        _previousEnvironmentConnectionString = Environment.GetEnvironmentVariable(ConnectionStringEnvironmentKey);
+        Environment.SetEnvironmentVariable(ConnectionStringEnvironmentKey, _database.ConnectionString);
+
+        // Starts the host: Database.Migrate() + SeedData.Initialize() run here.
+        using var probe = CreateClient();
+        var health = await probe.GetAsync("/api/health");
+        health.EnsureSuccessStatusCode();
+
+        // Fail fast (and loudly) if the app is not using the throwaway database.
+        using (var scope = Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
+            var actualDatabase = db.Database.GetDbConnection().Database;
+            if (actualDatabase != _database.Name)
+            {
+                throw new InvalidOperationException($"The API under test is connected to '{actualDatabase}' instead of the throwaway database '{_database.Name}'.");
+            }
+        }
+
+        SuperAdmin = await LoginClientAsync(SuperAdminUser, SuperAdminPassword);
+        Admin = await LoginClientAsync(AdminUser, AdminPassword);
+        Staff = await LoginClientAsync(StaffUser, StaffPassword);
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+        builder.UseSetting(ConnectionStringKey, _database.ConnectionString);
+    }
+
+    /// <summary>A client without the auth cookie.</summary>
+    public HttpClient CreateAnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+
+    public async Task<HttpClient> LoginClientAsync(string username, string password)
+    {
+        var client = CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var response = await client.PostAsJsonAsync("/api/auth/login", new { username, password });
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new InvalidOperationException($"Login as {username} failed: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        }
+
+        return client;
+    }
+
+    public async Task WithDbAsync(Func<SchoolFeeContext, Task> action)
+    {
+        using var scope = Services.CreateScope();
+        await action(scope.ServiceProvider.GetRequiredService<SchoolFeeContext>());
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<SchoolFeeContext, Task<T>> action)
+    {
+        using var scope = Services.CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<SchoolFeeContext>());
+    }
+
+    async Task IAsyncLifetime.DisposeAsync()
+    {
+        try
+        {
+            SuperAdmin?.Dispose();
+            Admin?.Dispose();
+            Staff?.Dispose();
+            await base.DisposeAsync();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ConnectionStringEnvironmentKey, _previousEnvironmentConnectionString);
+            await _database.DropAsync();
+        }
+    }
+}
+
+[CollectionDefinition(Name)]
+public sealed class ApiCollection : ICollectionFixture<ApiFactory>
+{
+    public const string Name = "Api";
+}

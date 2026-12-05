@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
@@ -19,8 +20,25 @@ public class ChargeRuleService
             .Where(r => schoolId == null || r.SchoolId == schoolId)
             .Select(r => new ChargeRuleDto(r.Id, r.SchoolId, r.ClassId, r.ClassName, r.ChargeTypeId, r.ChargeTypeName, r.MonthIndex, r.Amount, r.Mandatory, r.Remarks, r.AcademicYear)).ToListAsync();
 
+    // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
+    private static void ValidateRuleValues(ChargeRuleCreateRequest request)
+    {
+        if (request.Amount <= 0)
+        {
+            throw new ValidationException("Amount must be greater than zero.");
+        }
+
+        // MonthIndex is turned into a due date relative to the academic-year start; outside 1..12 it lands in another year.
+        if (request.MonthIndex < 1 || request.MonthIndex > 12)
+        {
+            throw new ValidationException("Month index must be between 1 and 12.");
+        }
+    }
+
     public async Task<ChargeRuleDto> CreateChargeRuleAsync(string? schoolId, ChargeRuleCreateRequest request)
     {
+        ValidateRuleValues(request);
+
         if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
@@ -53,6 +71,8 @@ public class ChargeRuleService
 
     public async Task<ChargeRuleDto?> UpdateChargeRuleAsync(string id, string? schoolId, ChargeRuleCreateRequest request)
     {
+        ValidateRuleValues(request);
+
         var rule = await _db.ChargeRules.FindAsync(id);
         if (rule is null || (!string.IsNullOrWhiteSpace(schoolId) && rule.SchoolId != schoolId))
         {

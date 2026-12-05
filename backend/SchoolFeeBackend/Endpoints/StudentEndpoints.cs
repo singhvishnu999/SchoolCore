@@ -73,8 +73,15 @@ public static class StudentEndpoints
             }
 
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var deleted = await studentService.DeleteStudentAsync(id, schoolId);
-            return deleted ? Results.Ok(new { message = "Student deleted successfully." }) : Results.NotFound();
+            try
+            {
+                var deleted = await studentService.DeleteStudentAsync(id, schoolId);
+                return deleted ? Results.Ok(new { message = "Student deleted successfully." }) : Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
         });
 
         api.MapPost("/students/import", async (HttpRequest request, StudentImportService importService, ClaimsPrincipal userPrincipal) =>

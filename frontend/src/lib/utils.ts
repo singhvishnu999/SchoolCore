@@ -1,8 +1,11 @@
 export function formatCurrency(amount: number): string {
+  // Backend amounts are decimals; never round paise away (receipts must match what was recorded).
+  const hasPaise = !Number.isInteger(Math.round(amount * 100) / 100)
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: hasPaise ? 2 : 0,
+    maximumFractionDigits: hasPaise ? 2 : 0,
   }).format(amount)
 }
 

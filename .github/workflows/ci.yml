@@ -1,0 +1,128 @@
+name: CI
+
+# Every push and pull request runs the full test suite. The deployable build artifacts are only produced
+# for pushes to main, and only after both test jobs pass, so nothing untested can be deployed.
+on:
+  push:
+    branches: [main, feature]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests (.NET + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Server-level connection; the integration tests create and drop their own uniquely named database.
+      TEST_DB_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=postgres
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore
+        run: dotnet restore backend/SchoolFeeBackend.sln
+
+      - name: Build
+        run: dotnet build backend/SchoolFeeBackend.sln --configuration Release --no-restore
+
+      - name: Test
+        run: >-
+          dotnet test backend/SchoolFeeBackend.sln --configuration Release --no-build
+          --logger "trx;LogFileName=backend-tests.trx"
+          --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: TestResults
+
+  frontend:
+    name: Frontend lint, typecheck, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc --noEmit -p .
+      - run: npm test
+      - run: npm run build
+
+  package:
+    name: Package deployable build
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Publish backend
+        run: dotnet publish backend/SchoolFeeBackend/SchoolFeeBackend.csproj --configuration Release --output publish/backend
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          # Set this repository variable (Settings > Secrets and variables > Actions > Variables) to the production API URL.
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schoolcore-release
+          path: |
+            publish/backend
+            frontend/dist
+
+      # Deploy step goes here once the hosting target is known (e.g. Azure App Service, a VPS over SSH, Docker registry).
+      # Production needs these settings on the server: Jwt__Key, ConnectionStrings__DefaultConnection, and for the
+      # very first start only Bootstrap__SuperAdminUsername / Bootstrap__SuperAdminPassword.

@@ -32,7 +32,8 @@ public static class TransportFeeEndpoints
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
             return Results.Created("/api/transport-fees", await service.CreateTransportFeeAsync(effectiveSchoolId, request));
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPut("/transport-fees/{id}", async (string id, TransportFeeUpdateRequest request, TransportFeeService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -41,7 +42,8 @@ public static class TransportFeeEndpoints
             if (!existing.Any(f => f.Id == id)) return Results.NotFound();
             var dto = await service.UpdateTransportFeeAsync(id, request);
             return dto is not null ? Results.Ok(dto) : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

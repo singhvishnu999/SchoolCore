@@ -52,6 +52,18 @@ public class UserService
             throw new ValidationException("Password must include uppercase, lowercase, and numeric characters.");
         }
 
+        // Non-SuperAdmin accounts must belong to an existing school: a missing school id is treated as "all schools" downstream.
+        var schoolId = string.IsNullOrWhiteSpace(request.SchoolId) ? null : request.SchoolId.Trim();
+        if (schoolId is null && normalizedRole != "SuperAdmin")
+        {
+            throw new ValidationException("A school must be selected for Admin and Staff users.");
+        }
+
+        if (schoolId is not null && !await _db.Schools.AnyAsync(s => s.Id == schoolId))
+        {
+            throw new ValidationException("The selected school does not exist.");
+        }
+
         var existingUser = await _db.AppUsers.AnyAsync(u => u.Username == normalizedUsername);
         if (existingUser)
         {
@@ -62,7 +74,7 @@ public class UserService
         {
             Username = normalizedUsername,
             Role = normalizedRole,
-            SchoolId = request.SchoolId,
+            SchoolId = schoolId,
             Password = _passwordService.HashPassword(request.Password),
             Remarks = request.Remarks,
             Active = true,
@@ -73,7 +85,7 @@ public class UserService
         await _db.SaveChangesAsync();
         _db.AuditLogEntries.Add(new AuditLogEntry
         {
-            SchoolId = request.SchoolId ?? string.Empty,
+            SchoolId = schoolId ?? string.Empty,
             TableName = "AppUser",
             RecordId = user.Id,
             Field = "Created",
@@ -96,6 +108,11 @@ public class UserService
         if (user is null) return false;
 
         if (requesterRole == "Admin" && user.SchoolId != requesterSchoolId)
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        if (user.Role == "SuperAdmin" && requesterRole != "SuperAdmin")
         {
             throw new UnauthorizedAccessException();
         }

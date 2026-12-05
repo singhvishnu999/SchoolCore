@@ -18,9 +18,9 @@ export function DashboardPage() {
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Active Students" value={String(data.studentCount)} accent="ink" />
-        <StatCard label="Total Due (YTD)" value={formatCurrency(data.totalDue)} accent="ink" />
-        <StatCard label="Collected" value={formatCurrency(data.totalCollected)} sublabel={`${collectionPct}% of due`} accent="moss" />
-        <StatCard label="Outstanding Balance" value={formatCurrency(data.totalBalance)} accent="rust" />
+        <StatCard label="Total Due (YTD)" value={formatCurrency(data.totalDue)} sublabel="Charges due to date" accent="ink" />
+        <StatCard label="Collected" value={formatCurrency(data.totalCollected)} sublabel={`${collectionPct}% of due (incl. advance)`} accent="moss" />
+        <StatCard label="Outstanding (Due to Date)" value={formatCurrency(data.totalBalance)} accent="rust" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -47,7 +47,7 @@ export function DashboardPage() {
               <XAxis type="number" tick={{ fontSize: 12, fill: '#6B7280' }} tickFormatter={(v) => `₹${v / 1000}k`} axisLine={{ stroke: '#D8CFB8' }} />
               <YAxis type="category" dataKey="className" width={70} tick={{ fontSize: 12, fill: '#2B2B2B' }} axisLine={{ stroke: '#D8CFB8' }} />
               <Tooltip formatter={(v: number) => formatCurrency(v)} contentStyle={{ borderRadius: 8, borderColor: '#D8CFB8' }} />
-              <Bar dataKey="due" name="Due" fill="#D8CFB8" radius={[0, 3, 3, 0]} />
+              <Bar dataKey="due" name="Due to date" fill="#D8CFB8" radius={[0, 3, 3, 0]} />
               <Bar dataKey="collected" name="Collected" fill="#1E2A4A" radius={[0, 3, 3, 0]} />
             </BarChart>
           </ResponsiveContainer>

@@ -115,7 +115,7 @@ export function SchoolsPage() {
   }
 
   const [className, setClassName] = useState('')
-  const [classSortOrder, setClassSortOrder] = useState(0)
+  const [classSortOrder, setClassSortOrder] = useState(1)
   const [selectedSchoolForClasses, setSelectedSchoolForClasses] = useState(user?.schoolId ?? '')
   const [schoolMessage, setSchoolMessage] = useState<string | null>(null)
   const [editingClassId, setEditingClassId] = useState<string | null>(null)
@@ -124,7 +124,7 @@ export function SchoolsPage() {
   const resetClassForm = () => {
     setEditingClassId(null)
     setClassName('')
-    setClassSortOrder(0)
+    setClassSortOrder(1)
     setClassMessage(null)
   }
 
@@ -393,7 +393,7 @@ export function SchoolsPage() {
             </div>
             <div>
               <label className="field-label">Sort Order</label>
-              <input type="number" min={0} className="field-input" value={classSortOrder} onChange={(e) => setClassSortOrder(Number(e.target.value))} />
+              <input type="number" min={1} className="field-input" value={classSortOrder} onChange={(e) => setClassSortOrder(Number(e.target.value))} />
             </div>
             <div className="flex items-center gap-3">
               <button type="button" disabled={!className || !selectedSchoolForClasses || isClassSaving} className="btn-gold" onClick={handleClassSubmit}>

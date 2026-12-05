@@ -51,5 +51,16 @@ public class SchoolFeeContext : DbContext
 
         builder.Entity<AppUser>().HasIndex(x => x.Username).IsUnique();
 
+        // Admission numbers are unique per school (StudentService validates this; the index enforces it under concurrency).
+        builder.Entity<Student>().HasIndex(x => new { x.SchoolId, x.AdmissionNo }).IsUnique();
+
+        // Lookup indexes for the hot student/payment joins. PaymentAllocations(PaymentId) is already indexed via its FK.
+        builder.Entity<StudentCharge>().HasIndex(x => x.StudentId);
+        builder.Entity<Payment>().HasIndex(x => x.StudentId);
+        builder.Entity<PaymentAllocation>().HasIndex(x => x.StudentChargeId);
+
+        // Diagnostic log only: deliberately no foreign keys, so it can never cascade into students or financial data.
+        builder.Entity<StudentDuplicateLog>().HasIndex(x => new { x.SchoolId, x.AdmissionNo });
+
     }
 }

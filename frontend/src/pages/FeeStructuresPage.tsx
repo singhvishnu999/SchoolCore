@@ -128,7 +128,9 @@ export function FeeStructuresPage() {
     mutationFn: () => studentsApi.bulkMonthlyTuition({ classId: bulkClassId || undefined, academicYear: bulkAcademicYear, monthIndex: bulkMonthIndex, schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined }),
     onSuccess: (result: any) => {
       setBulkResult(`Created ${result.createdCount} tuition charges. Skipped ${result.skippedAlreadyExists} existing charges, ${result.skippedNoFeeStructure} without fee structure.`)
-      queryClient.invalidateQueries({ queryKey: ['student', 'fee-status'] })
+      // Keys are ['student', id, ...]; ['student', 'fee-status'] matched nothing.
+      queryClient.invalidateQueries({ queryKey: ['student'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: () => {
       setBulkResult('Failed to apply bulk tuition fees.')

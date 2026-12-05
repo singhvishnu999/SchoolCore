@@ -268,6 +268,8 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("StudentId");
+
                     b.ToTable("Payments");
                 });
 
@@ -294,6 +296,8 @@ namespace SchoolFeeBackend.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PaymentId");
+
+                    b.HasIndex("StudentChargeId");
 
                     b.ToTable("PaymentAllocations");
                 });
@@ -422,6 +426,9 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SchoolId", "AdmissionNo")
+                        .IsUnique();
+
                     b.ToTable("Students");
                 });
 
@@ -478,7 +485,45 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("StudentId");
+
                     b.ToTable("StudentCharges");
+                });
+
+            modelBuilder.Entity("SchoolFeeBackend.Entities.StudentDuplicateLog", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<int>("AdmissionNo")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ErrorMessage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("FatherName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MotherName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SchoolId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("StudentName")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchoolId", "AdmissionNo");
+
+                    b.ToTable("StudentDuplicateLogs");
                 });
 
             modelBuilder.Entity("SchoolFeeBackend.Entities.TransportFee", b =>

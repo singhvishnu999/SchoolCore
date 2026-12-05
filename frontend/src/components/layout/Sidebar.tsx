@@ -31,11 +31,11 @@ const navItems: NavItem[] = [
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const { user } = useAuth()
-  const brandName = user?.role === 'SuperAdmin' ? 'SCHOOL CORE' : user?.schoolName ?? 'SCHOOL CORE'
+  const brandName = user?.role === 'SuperAdmin' ? 'SCHOOL CORE' : user?.schoolName?.trim() || 'SCHOOL CORE'
 
   return (
     <aside className={cx(
-      'fixed inset-y-0 left-0 z-40 flex w-72 flex-col bg-ledger-ink text-ledger-paper shadow-2xl transition-transform duration-200 md:sticky md:top-0 md:h-screen md:w-60 md:translate-x-0 md:shadow-none',
+      'fixed inset-y-0 left-0 z-40 flex w-72 flex-col bg-ledger-ink text-ledger-paper shadow-2xl transition-transform duration-200 md:sticky md:top-0 md:h-screen md:w-60 md:translate-x-0 md:shadow-none print:hidden',
       isOpen ? 'translate-x-0' : '-translate-x-full',
     )}>
       <div className="px-6 py-6 border-b border-white/10">

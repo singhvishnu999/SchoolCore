@@ -16,6 +16,9 @@ public class AuthService
     private readonly JwtSettings _jwtSettings;
     private readonly PasswordService _passwordService;
 
+    // Used to spend the same BCrypt cost for unknown usernames, so response time does not reveal which usernames exist.
+    private static readonly Lazy<string> DummyPasswordHash = new(() => new PasswordService().HashPassword(Guid.NewGuid().ToString("N")));
+
     public AuthService(SchoolFeeContext db, JwtSettings jwtSettings, PasswordService passwordService)
     {
         _db = db;
@@ -34,6 +37,7 @@ public class AuthService
         var user = await _db.AppUsers.FirstOrDefaultAsync(u => u.Username == normalizedUsername);
         if (user is null)
         {
+            _passwordService.VerifyPassword(request.Password, DummyPasswordHash.Value);
             _db.AuditLogEntries.Add(new AuditLogEntry
             {
                 SchoolId = string.Empty,
@@ -48,6 +52,8 @@ public class AuthService
             await _db.SaveChangesAsync();
             return null;
         }
+
+        var passwordValid = _passwordService.VerifyPassword(request.Password, user.Password);
 
         if (!user.Active)
         {
@@ -66,8 +72,7 @@ public class AuthService
             return null;
         }
 
-        var passwordValid = _passwordService.VerifyPassword(request.Password, user.Password);
-        if (!passwordValid && !string.IsNullOrWhiteSpace(user.Password) && user.Password == request.Password)
+        if (!passwordValid && IsLegacyPlaintextMatch(user.Password, request.Password))
         {
             user.Password = _passwordService.HashPassword(request.Password);
             passwordValid = true;
@@ -116,6 +121,18 @@ public class AuthService
         return new LoginResponse(token, authUser);
     }
 
+
+    private static bool IsLegacyPlaintextMatch(string? storedPassword, string providedPassword)
+    {
+        // Only a stored value that is not a BCrypt hash may be compared as legacy plaintext; otherwise
+        // submitting the stored hash itself as the password would authenticate.
+        if (string.IsNullOrWhiteSpace(storedPassword) || storedPassword.StartsWith("$2", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(storedPassword), Encoding.UTF8.GetBytes(providedPassword));
+    }
 
     private string GenerateJwt(AppUser user)
     {

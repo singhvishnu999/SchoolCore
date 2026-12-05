@@ -78,14 +78,16 @@ public static class StudentChargeEndpoints
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
             var updated = await service.UpdateStudentChargeAsync(id, chargeId, request, schoolId);
             return updated is not null ? Results.Ok(updated) : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapDelete("/students/{id}/charges/{chargeId}", async (string id, string chargeId, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
             var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
             var deleted = await service.DeleteStudentChargeAsync(id, chargeId, schoolId);
             return deleted ? Results.NoContent() : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPost("/students/bulk-monthly-tuition", async (BulkMonthlyTuitionRequest request, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -114,7 +116,8 @@ public static class StudentChargeEndpoints
             var effectiveSchoolId = schoolClaim ?? request.SchoolId;
             var result = await service.GenerateBulkMonthlyTuitionAsync(request, effectiveSchoolId);
             return Results.Ok(result);
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

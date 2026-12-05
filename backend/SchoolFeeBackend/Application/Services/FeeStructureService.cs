@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
@@ -24,6 +25,12 @@ public class FeeStructureService
 
     public async Task<FeeStructureDto> CreateFeeStructureAsync(string? schoolId, FeeStructureCreateRequest request)
     {
+        // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
+        if (request.MonthlyTuitionFee <= 0)
+        {
+            throw new ValidationException("Monthly tuition fee must be greater than zero.");
+        }
+
         if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
@@ -58,6 +65,11 @@ public class FeeStructureService
     {
         var fee = await _db.FeeStructures.FindAsync(id);
         if (fee is null) return null;
+
+        if (request.MonthlyTuitionFee <= 0)
+        {
+            throw new ValidationException("Monthly tuition fee must be greater than zero.");
+        }
 
         if (await _db.FeeStructures.AnyAsync(f => f.Id != id && f.SchoolId == fee.SchoolId && f.ClassId == request.ClassId))
         {

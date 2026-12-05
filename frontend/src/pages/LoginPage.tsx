@@ -11,8 +11,9 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
+  const from = (location.state as { from?: Location })?.from?.pathname ?? '/'
+
   if (user) {
-    const from = (location.state as { from?: Location })?.from?.pathname ?? '/'
     return <Navigate to={from} replace />
   }
 
@@ -22,7 +23,7 @@ export function LoginPage() {
     setSubmitting(true)
     try {
       await login(username, password)
-      navigate('/', { replace: true })
+      navigate(from, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed')
     } finally {
@@ -72,12 +73,15 @@ export function LoginPage() {
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
 
-          <div className="pt-2 border-t border-ledger-line text-xs text-ledger-muted space-y-1">
-            <p className="font-semibold uppercase tracking-wide">Seeded accounts</p>
-            <p>admin.rps / Admin@2026!</p>
-            <p>staff.meena / Staff@2026!</p>
-            <p>vishnu.admin / Super@2026!</p>
-          </div>
+          {/* Local demo accounts: only rendered (and only bundled) in dev builds. */}
+          {import.meta.env.DEV && (
+            <div className="pt-2 border-t border-ledger-line text-xs text-ledger-muted space-y-1">
+              <p className="font-semibold uppercase tracking-wide">Dev seeded accounts</p>
+              <p>admin.rps / Admin@2026!</p>
+              <p>staff.meena / Staff@2026!</p>
+              <p>vishnu.admin / Super@2026!</p>
+            </div>
+          )}
         </form>
       </div>
     </div>

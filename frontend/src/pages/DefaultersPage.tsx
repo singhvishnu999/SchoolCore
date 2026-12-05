@@ -29,7 +29,7 @@ export function DefaultersPage() {
         </select>
         <p className="text-sm text-ledger-muted">
           <span className="font-semibold text-ledger-rust">{filtered?.length ?? 0}</span> students ·{' '}
-          <span className="font-semibold text-ledger-rust">{formatCurrency(totalOutstanding)}</span> outstanding
+          <span className="font-semibold text-ledger-rust">{formatCurrency(totalOutstanding)}</span> due to date
         </p>
       </div>
 
@@ -39,7 +39,7 @@ export function DefaultersPage() {
         ) : (
           <table className="w-full table-ledger">
             <thead>
-              <tr><th>Adm. No.</th><th>Name</th><th>Class</th><th>Contact</th><th className="text-right">Balance</th><th></th></tr>
+              <tr><th>Adm. No.</th><th>Name</th><th>Class</th><th>Contact</th><th className="text-right">Due to Date</th><th></th></tr>
             </thead>
             <tbody>
               {filtered.map((d) => (

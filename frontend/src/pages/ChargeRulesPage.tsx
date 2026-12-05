@@ -74,8 +74,16 @@ function ChargeRulesContent() {
       reset()
       setEditingRuleId(null)
       setShowForm(false)
+      setRuleError(null)
+    },
+    onError: (err: any) => {
+      const messages = err?.validation
+        ? Object.values(err.validation).flat().map(String)
+        : [err?.problem?.title ?? err?.message ?? 'Failed to save charge rule.']
+      setRuleError(messages.join(' '))
     },
   })
+  const [ruleError, setRuleError] = useState<string | null>(null)
 
   const createChargeTypeMutation = useMutation({
     mutationFn: (input: { name: string; isRecurringMonthly: boolean }) => chargeTypesApi.create(input),
@@ -198,7 +206,8 @@ function ChargeRulesContent() {
             <label htmlFor="mandatory" className="text-sm">Mandatory for all matching students</label>
           </div>
           <div className="col-span-2">
-            <button type="submit" disabled={isSubmitting || (user?.role === 'SuperAdmin' && !watch('classId') && !schoolId)} className="btn-gold">Save Rule</button>
+            {ruleError && <p className="mb-2 text-sm text-ledger-rust">{ruleError}</p>}
+            <button type="submit" disabled={isSubmitting || mutation.isPending || (user?.role === 'SuperAdmin' && !watch('classId') && !schoolId)} className="btn-gold">Save Rule</button>
           </div>
         </form>
       )}
@@ -242,18 +251,20 @@ function ChargeRulesContent() {
                       <td>{type.name}</td>
                       <td>{type.isRecurringMonthly ? 'Yes' : 'No'}</td>
                       <td className="text-right">
-                        <button
-                          type="button"
-                          className="text-sm font-semibold text-ledger-rust hover:underline"
-                          onClick={async () => {
-                            const ok = await confirm('Delete this charge type? This cannot be undone.')
-                            if (ok) {
-                              deleteChargeTypeMutation.mutate(type.id)
-                            }
-                          }}
-                        >
-                          Delete
-                        </button>
+                        {user?.role === 'SuperAdmin' && (
+                          <button
+                            type="button"
+                            className="text-sm font-semibold text-ledger-rust hover:underline"
+                            onClick={async () => {
+                              const ok = await confirm('Delete this charge type? This cannot be undone.')
+                              if (ok) {
+                                deleteChargeTypeMutation.mutate(type.id)
+                              }
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
