@@ -9,18 +9,28 @@ namespace SchoolFeeBackend.Application.Services;
 public class PaymentService
 {
     private readonly SchoolFeeContext _db;
+    private readonly SchoolClock _clock;
 
-    public PaymentService(SchoolFeeContext db)
+    public PaymentService(SchoolFeeContext db, SchoolClock? clock = null)
     {
         _db = db;
+        _clock = clock ?? SchoolClock.System;
     }
 
     private const string ReceiptPrefix = "RPS-";
     // Arbitrary application-wide key for pg_advisory_xact_lock; serializes payment creation.
     private const long PaymentCreationLockKey = 727_001;
 
-    public async Task<Payment?> CreatePaymentAsync(PaymentCreateRequest request, string? requesterSchoolId)
+    /// <returns>The payment, or null when the student does not exist or is outside the caller's scope.</returns>
+    public async Task<Payment?> CreatePaymentAsync(PaymentCreateRequest request, TenantScope scope)
     {
+        // Amounts are kept to paise; validation applies to the rounded values that will be stored.
+        request = request with
+        {
+            AmountReceived = Money.Round(request.AmountReceived),
+            ConcessionGiven = Money.Round(request.ConcessionGiven),
+        };
+
         // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
         if (request.AmountReceived <= 0)
         {
@@ -38,7 +48,7 @@ public class PaymentService
         }
 
         var student = await _db.Students.FindAsync(request.StudentId);
-        if (student is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && student.SchoolId != requesterSchoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
         }
@@ -58,7 +68,7 @@ public class PaymentService
             .GroupBy(a => a.StudentChargeId)
             .ToDictionaryAsync(g => g.Key, g => g.Sum(a => a.AmountApplied));
 
-        var totalOutstanding = outstandingCharges.Sum(c => Math.Max(0, c.Amount - paidSoFar.GetValueOrDefault(c.Id, 0)));
+        var totalOutstanding = Money.Round(outstandingCharges.Sum(c => Math.Max(0, c.Amount - paidSoFar.GetValueOrDefault(c.Id, 0))));
         var remaining = request.AmountReceived + request.ConcessionGiven;
         if (remaining > totalOutstanding)
         {
@@ -73,7 +83,7 @@ public class PaymentService
             if (remaining <= 0) break;
 
             var alreadyPaid = paidSoFar.GetValueOrDefault(charge.Id, 0);
-            var chargeBalance = charge.Amount - alreadyPaid;
+            var chargeBalance = Money.Round(charge.Amount - alreadyPaid);
             if (chargeBalance <= 0) continue;
 
             var applied = Math.Min(remaining, chargeBalance);
@@ -104,7 +114,8 @@ public class PaymentService
             AdmissionNo = student.AdmissionNo,
             ClassName = student.ClassName,
             ReceiptNo = $"{ReceiptPrefix}{receiptNumber:D5}",
-            PaymentDate = DateTime.UtcNow.ToString("yyyy-MM-dd"),
+            // Business date in IST (a receipt issued at 00:30 IST belongs to that day, not the previous UTC day).
+            PaymentDate = _clock.TodayIso(),
             AmountReceived = request.AmountReceived,
             ConcessionGiven = request.ConcessionGiven,
             Mode = request.Mode,
@@ -137,10 +148,28 @@ public class PaymentService
         return payment;
     }
 
-    public async Task<Payment?> GetPaymentAsync(string id, string? requesterSchoolId)
+    /// <summary>API shape of a payment (same JSON fields the entity used to serialize, minus allocation.paymentId).</summary>
+    public static PaymentDto ToDto(Payment payment) => new(
+        payment.Id,
+        payment.SchoolId,
+        payment.StudentId,
+        payment.StudentName,
+        payment.AdmissionNo,
+        payment.ClassName,
+        payment.ReceiptNo,
+        payment.PaymentDate,
+        payment.AmountReceived,
+        payment.ConcessionGiven,
+        payment.Mode,
+        payment.ReceivedBy,
+        payment.Remarks,
+        payment.Status,
+        payment.Allocations.Select(a => new PaymentAllocationDto(a.Id, a.StudentChargeId, a.ChargeTypeName, a.AmountApplied)).ToList());
+
+    public async Task<Payment?> GetPaymentAsync(string id, TenantScope scope)
     {
         var payment = await _db.Payments.Include(p => p.Allocations).FirstOrDefaultAsync(p => p.Id == id);
-        if (payment is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && payment.SchoolId != requesterSchoolId))
+        if (payment is null || !scope.CanAccess(payment.SchoolId))
         {
             return null;
         }
@@ -148,10 +177,10 @@ public class PaymentService
         return payment;
     }
 
-    public async Task<bool> VoidPaymentAsync(string id, PaymentVoidRequest request, string? requesterSchoolId)
+    public async Task<bool> VoidPaymentAsync(string id, PaymentVoidRequest request, TenantScope scope)
     {
         var payment = await _db.Payments.FindAsync(id);
-        if (payment is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && payment.SchoolId != requesterSchoolId)) return false;
+        if (payment is null || !scope.CanAccess(payment.SchoolId)) return false;
         if (payment.Status == "Voided") return true;
 
         var previousStatus = payment.Status;
@@ -184,7 +213,7 @@ public class PaymentService
             .ToDictionaryAsync(x => x.ChargeId, x => x.Total);
 
         // Same due-to-date rules as StudentChargeService.GetFeeStatusAsync.
-        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, FeeBalance.Today());
+        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, _clock.TodayIso());
         var totalPaid = totalDue - balance;
 
         var academicYear = charges.FirstOrDefault()?.AcademicYear;

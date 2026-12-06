@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
@@ -8,20 +9,40 @@ namespace SchoolFeeBackend.Application.Services;
 
 public class StudentService
 {
-    private readonly SchoolFeeContext _db;
+    public const string TuitionChargeTypeId = "ct-tuition";
+    public const string TransportChargeTypeId = "ct-transport";
+    private const string StudentsTable = "students";
 
-    public StudentService(SchoolFeeContext db)
+    private readonly SchoolFeeContext _db;
+    private readonly SchoolClock _clock;
+
+    public StudentService(SchoolFeeContext db, SchoolClock? clock = null)
     {
         _db = db;
+        _clock = clock ?? SchoolClock.System;
     }
 
-    public Task<List<Student>> GetStudentsAsync(string? classId, string? status, string? search, string? schoolId)
+    // ---------------------------------------------------------------- queries
+
+    public async Task<List<StudentDto>> GetStudentsAsync(string? classId, string? status, string? search, TenantScope scope)
     {
-        var query = _db.Students.AsQueryable();
-        if (!string.IsNullOrWhiteSpace(schoolId))
-        {
-            query = query.Where(s => s.SchoolId == schoolId);
-        }
+        var students = await QueryStudents(classId, status, search, scope).ToListAsync();
+        return students.Select(StudentDto.From).ToList();
+    }
+
+    public async Task<PagedResult<StudentDto>> GetStudentsPageAsync(string? classId, string? status, string? search, TenantScope scope, int? page, int? pageSize)
+    {
+        var (p, size) = PagedResult<StudentDto>.Normalize(page, pageSize);
+        var query = QueryStudents(classId, status, search, scope);
+        var total = await query.CountAsync();
+        var students = await query.Skip((p - 1) * size).Take(size).ToListAsync();
+        return new PagedResult<StudentDto>(students.Select(StudentDto.From).ToList(), total, p, size);
+    }
+
+    // Ordered by admission number (the list's historical order); school and id break ties so pages are stable.
+    private IQueryable<Student> QueryStudents(string? classId, string? status, string? search, TenantScope scope)
+    {
+        var query = scope.ApplySchool(_db.Students.AsNoTracking(), s => s.SchoolId);
 
         if (!string.IsNullOrWhiteSpace(classId))
         {
@@ -36,17 +57,24 @@ public class StudentService
         if (!string.IsNullOrWhiteSpace(search))
         {
             var normalizedSearch = search.Trim();
-            var admissionNo = int.TryParse(normalizedSearch, out var parsed) ? parsed : (int?)null;
-            query = query.Where(s => EF.Functions.ILike(s.Name, $"%{normalizedSearch}%") || (admissionNo.HasValue && s.AdmissionNo == admissionNo.Value));
+            var admissionNo = int.TryParse(normalizedSearch, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : (int?)null;
+            var pattern = $"%{EscapeLikePattern(normalizedSearch)}%";
+            query = query.Where(s => EF.Functions.ILike(s.Name, pattern, LikeEscapeCharacter) || (admissionNo.HasValue && s.AdmissionNo == admissionNo.Value));
         }
 
-        return query.OrderBy(s => s.AdmissionNo).ToListAsync();
+        return query.OrderBy(s => s.AdmissionNo).ThenBy(s => s.SchoolId).ThenBy(s => s.Id);
     }
 
-    public async Task<Student?> GetStudentAsync(string id, string? schoolId)
+    private const string LikeEscapeCharacter = "\\";
+
+    // User input is matched literally: % and _ are LIKE wildcards and \ is the escape character.
+    internal static string EscapeLikePattern(string value)
+        => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    public async Task<Student?> GetStudentAsync(string id, TenantScope scope)
     {
         var student = await _db.Students.FindAsync(id);
-        if (student is null || (!string.IsNullOrWhiteSpace(schoolId) && student.SchoolId != schoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
         }
@@ -54,9 +82,14 @@ public class StudentService
         return student;
     }
 
-    public async Task<Student> CreateStudentAsync(string? schoolId, StudentCreateRequest request)
+    // ---------------------------------------------------------------- create
+
+    /// <param name="scope">The caller's scope, already narrowed by any explicit schoolId (see <see cref="TenantScope.TryNarrow"/>).
+    /// Only an un-narrowed SuperAdmin may leave the school to be derived from the class.</param>
+    public async Task<Student> CreateStudentAsync(TenantScope scope, StudentCreateRequest request, string? changedBy = null)
     {
-        if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
+        var schoolId = scope.SchoolId;
+        if (string.IsNullOrWhiteSpace(schoolId) && scope.IsSuperAdmin && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
             schoolId = classroom?.SchoolId;
@@ -64,51 +97,72 @@ public class StudentService
 
         if (string.IsNullOrWhiteSpace(schoolId))
         {
-            throw new ArgumentException("SchoolId is required to create a student.", nameof(schoolId));
+            throw new ArgumentException("SchoolId is required to create a student.", nameof(scope));
         }
 
         var classRoom = await GetSchoolClassAsync(schoolId, request.ClassId);
 
         await ValidateStudentUniquenessAsync(schoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName);
 
-        var student = new Student
-        {
-            SchoolId = schoolId,
-            AdmissionNo = request.AdmissionNo,
-            Name = request.Name,
-            ClassId = classRoom.Id,
-            ClassName = classRoom.Name,
-            TransportOpted = request.TransportOpted,
-            TransportArea = request.TransportArea,
-            AdmissionFee = request.AdmissionFee,
-            PreviousSchool = request.PreviousSchool,
-            TcNumber = request.TcNumber,
-            BirthCertificateSubmitted = request.BirthCertificateSubmitted,
-            AadhaarSubmitted = request.AadhaarSubmitted,
-            Remarks = request.Remarks,
-            Dob = request.Dob,
-            FatherName = request.FatherName,
-            MotherName = request.MotherName,
-            Gender = request.Gender,
-            Address = request.Address,
-            Village = request.Village,
-            ContactNo = request.ContactNo,
-            AdmissionDate = request.AdmissionDate,
-            Status = request.Status,
-        };
+        var context = await LoadChargeContextAsync(schoolId);
+        var student = BuildStudent(schoolId, classRoom, request);
 
-        // Student and its generated charges are saved in a single SaveChanges call so that
+        // Student, its generated charges and the audit entry are saved in a single SaveChanges call so that
         // they are committed atomically (no student without charges on partial failure).
-        _db.Students.Add(student);
-        await GenerateStudentChargesAsync(student, request);
+        AddStudentWithCharges(student, request, context, changedBy, "Student created");
         await _db.SaveChangesAsync();
         return student;
     }
 
-    public async Task<Student?> UpdateStudentAsync(string id, string? schoolId, StudentUpdateRequest request)
+    internal static Student BuildStudent(string schoolId, ClassRoom classRoom, StudentCreateRequest request) => new()
+    {
+        SchoolId = schoolId,
+        AdmissionNo = request.AdmissionNo,
+        Name = request.Name,
+        ClassId = classRoom.Id,
+        ClassName = classRoom.Name,
+        TransportOpted = request.TransportOpted,
+        TransportArea = request.TransportArea,
+        AdmissionFee = Money.Round(request.AdmissionFee),
+        PreviousSchool = request.PreviousSchool,
+        TcNumber = request.TcNumber,
+        BirthCertificateSubmitted = request.BirthCertificateSubmitted,
+        AadhaarSubmitted = request.AadhaarSubmitted,
+        Remarks = request.Remarks,
+        Dob = request.Dob,
+        FatherName = request.FatherName,
+        MotherName = request.MotherName,
+        Gender = request.Gender,
+        Address = request.Address,
+        Village = request.Village,
+        ContactNo = request.ContactNo,
+        AdmissionDate = request.AdmissionDate,
+        Status = request.Status,
+    };
+
+    /// <summary>
+    /// Stages (without saving) a new student, its generated charges for the academic year and a "created" audit entry.
+    /// Used by single create and by the all-or-nothing import, which saves every staged row in one transaction.
+    /// </summary>
+    internal List<StudentCharge> AddStudentWithCharges(Student student, StudentCreateRequest request, ChargeGenerationContext context, string? changedBy, string reason)
+    {
+        _db.Students.Add(student);
+        var charges = BuildInitialCharges(student, request, context);
+        if (charges.Count > 0)
+        {
+            _db.StudentCharges.AddRange(charges);
+        }
+
+        _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, "student", null, Describe(student), changedBy, $"{reason} ({charges.Count} charges generated)"));
+        return charges;
+    }
+
+    // ---------------------------------------------------------------- update
+
+    public async Task<Student?> UpdateStudentAsync(string id, TenantScope scope, StudentUpdateRequest request, string? changedBy = null)
     {
         var student = await _db.Students.FindAsync(id);
-        if (student is null || (!string.IsNullOrWhiteSpace(schoolId) && student.SchoolId != schoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
         }
@@ -117,13 +171,17 @@ public class StudentService
 
         await ValidateStudentUniquenessAsync(student.SchoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName, student.Id);
 
+        var before = AuditedValues(student);
+        var previousClassId = student.ClassId;
+        var previousTransportArea = EffectiveTransportArea(student.TransportOpted, student.TransportArea);
+
         student.AdmissionNo = request.AdmissionNo;
         student.Name = request.Name;
         student.ClassId = classRoom.Id;
         student.ClassName = classRoom.Name;
         student.TransportOpted = request.TransportOpted;
         student.TransportArea = request.TransportArea;
-        student.AdmissionFee = request.AdmissionFee;
+        student.AdmissionFee = Money.Round(request.AdmissionFee);
         student.PreviousSchool = request.PreviousSchool;
         student.TcNumber = request.TcNumber;
         student.BirthCertificateSubmitted = request.BirthCertificateSubmitted;
@@ -139,14 +197,151 @@ public class StudentService
         student.AdmissionDate = request.AdmissionDate;
         student.Status = request.Status;
 
+        var after = AuditedValues(student);
+        foreach (var (field, oldValue) in before)
+        {
+            var newValue = after[field];
+            if (!string.Equals(oldValue ?? string.Empty, newValue ?? string.Empty, StringComparison.Ordinal))
+            {
+                _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, field, oldValue, newValue, changedBy, "Student updated"));
+            }
+        }
+
+        var classChanged = previousClassId != student.ClassId;
+        var transportChanged = !string.Equals(previousTransportArea, EffectiveTransportArea(student.TransportOpted, student.TransportArea), StringComparison.Ordinal);
+        if (classChanged || transportChanged)
+        {
+            var result = await RegenerateFutureChargesAsync(student, classChanged, transportChanged);
+            if (result.HasChanges)
+            {
+                _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, "charges", result.OldSummary, result.NewSummary, changedBy,
+                    "Future unpaid charges regenerated after class/transport change"));
+            }
+        }
+
         await _db.SaveChangesAsync();
         return student;
     }
 
-    public async Task<bool> DeleteStudentAsync(string id, string? schoolId)
+    public sealed record ChargeRegenerationResult(int Removed, int Voided, int Added, int KeptWithPayments, string? OldSummary, string? NewSummary)
+    {
+        public bool HasChanges => Removed + Voided + Added > 0;
+    }
+
+    /// <summary>
+    /// After a class change (tuition) or a transport opt-in/opt-out/area change (transport), replaces the student's
+    /// charges of that kind in the current academic year that are still in the future (due after today, IST) and have
+    /// no allocation from an active payment. Charges already due, and charges with active payments, are never touched.
+    /// Replaced charges are deleted, or voided when only voided payments were ever allocated to them (keeps history).
+    /// Then every future month of the year left without a charge of that kind gets one from the new fee structure /
+    /// transport fee (none when the new class has no fee structure or transport is off / the area has no fee).
+    /// Changes are staged on the context; the caller saves.
+    /// </summary>
+    private async Task<ChargeRegenerationResult> RegenerateFutureChargesAsync(Student student, bool tuition, bool transport)
+    {
+        var context = await LoadChargeContextAsync(student.SchoolId);
+        var today = _clock.TodayIso();
+        var typeIds = new List<string>();
+        if (tuition) typeIds.Add(TuitionChargeTypeId);
+        if (transport) typeIds.Add(TransportChargeTypeId);
+
+        var existing = await _db.StudentCharges
+            .Where(c => c.StudentId == student.Id && c.Status == "Active" && typeIds.Contains(c.ChargeTypeId))
+            .ToListAsync();
+
+        var yearEnd = context.AcademicStart.AddYears(1);
+        bool InCurrentYear(StudentCharge c)
+        {
+            if (c.AcademicYear == context.AcademicYear) return true;
+            return DateTime.TryParseExact(c.DueDate?.Length >= 10 ? c.DueDate[..10] : c.DueDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var due)
+                && due >= context.AcademicStart && due < yearEnd;
+        }
+
+        // FeeBalance.IsDueBy treats a missing/unreadable due date as due, so such charges are never replaced.
+        var futureCandidates = existing.Where(c => InCurrentYear(c) && !FeeBalance.IsDueBy(c.DueDate, today)).ToList();
+        var candidateIds = futureCandidates.Select(c => c.Id).ToList();
+        var allocations = await _db.PaymentAllocations
+            .Where(a => candidateIds.Contains(a.StudentChargeId))
+            .Join(_db.Payments, a => a.PaymentId, p => p.Id, (a, p) => new { a.StudentChargeId, p.Status })
+            .ToListAsync();
+        var withActivePayments = allocations.Where(a => a.Status == "Active").Select(a => a.StudentChargeId).ToHashSet();
+        var withAnyPayments = allocations.Select(a => a.StudentChargeId).ToHashSet();
+
+        var replaced = futureCandidates.Where(c => !withActivePayments.Contains(c.Id)).ToList();
+        int removed = 0, voided = 0;
+        foreach (var charge in replaced)
+        {
+            if (withAnyPayments.Contains(charge.Id))
+            {
+                charge.Status = "Voided";
+                voided++;
+            }
+            else
+            {
+                _db.StudentCharges.Remove(charge);
+                removed++;
+            }
+        }
+
+        var replacedIds = replaced.Select(c => c.Id).ToHashSet();
+        var coveredMonths = existing
+            .Where(c => !replacedIds.Contains(c.Id) && c.DueDate is { Length: >= 7 })
+            .Select(c => $"{c.ChargeTypeId}|{c.DueDate[..7]}")
+            .ToHashSet(StringComparer.Ordinal);
+
+        var added = new List<StudentCharge>();
+        for (var index = 1; index <= 12; index++)
+        {
+            var due = GetDueDate(context.AcademicStart, index);
+            var dueText = due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (FeeBalance.IsDueBy(dueText, today)) continue;
+
+            if (tuition && !coveredMonths.Contains($"{TuitionChargeTypeId}|{dueText[..7]}"))
+            {
+                var charge = BuildTuitionCharge(student, context, due);
+                if (charge is not null) added.Add(charge);
+            }
+
+            if (transport && !coveredMonths.Contains($"{TransportChargeTypeId}|{dueText[..7]}"))
+            {
+                var charge = BuildTransportCharge(student, context, due);
+                if (charge is not null) added.Add(charge);
+            }
+        }
+
+        if (added.Count > 0)
+        {
+            _db.StudentCharges.AddRange(added);
+        }
+
+        var kept = futureCandidates.Count - replaced.Count;
+        string? Summarize(IEnumerable<StudentCharge> charges)
+        {
+            var list = charges.ToList();
+            return list.Count == 0
+                ? null
+                : string.Join("; ", list.GroupBy(c => c.ChargeTypeName).Select(g => $"{g.Key}: {g.Count()} x {string.Join("/", g.Select(c => c.Amount.ToString("0.00", CultureInfo.InvariantCulture)).Distinct())}"));
+        }
+
+        var oldSummary = Summarize(replaced);
+        var newSummary = Summarize(added);
+        if (kept > 0)
+        {
+            newSummary = $"{newSummary ?? "no new charges"}; kept {kept} future charge(s) with payments";
+        }
+
+        return new ChargeRegenerationResult(removed, voided, added.Count, kept, oldSummary, newSummary);
+    }
+
+    private static string? EffectiveTransportArea(bool opted, string? area)
+        => opted && !string.IsNullOrWhiteSpace(area) ? area : null;
+
+    // ---------------------------------------------------------------- delete
+
+    public async Task<bool> DeleteStudentAsync(string id, TenantScope scope, string? changedBy = null)
     {
         var student = await _db.Students.FindAsync(id);
-        if (student is null || (!string.IsNullOrWhiteSpace(schoolId) && student.SchoolId != schoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return false;
         }
@@ -163,9 +358,53 @@ public class StudentService
         _db.StudentCharges.RemoveRange(charges);
 
         _db.Students.Remove(student);
+        _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, "student", Describe(student), null, changedBy, $"Student deleted ({charges.Count} charges removed)"));
         await _db.SaveChangesAsync();
         return true;
     }
+
+    // ---------------------------------------------------------------- audit
+
+    private static string Describe(Student s) => $"#{s.AdmissionNo} {s.Name} ({s.ClassName})";
+
+    private static AuditLogEntry NewAudit(string schoolId, string recordId, string? field, string? oldValue, string? newValue, string? changedBy, string reason) => new()
+    {
+        SchoolId = schoolId,
+        TableName = StudentsTable,
+        RecordId = recordId,
+        Field = field,
+        OldValue = oldValue,
+        NewValue = newValue,
+        ChangedBy = string.IsNullOrWhiteSpace(changedBy) ? "system" : changedBy,
+        ChangedAt = DateTime.UtcNow.ToString("o"),
+        Reason = reason,
+    };
+
+    private static Dictionary<string, string?> AuditedValues(Student s) => new()
+    {
+        ["admission_no"] = s.AdmissionNo.ToString(CultureInfo.InvariantCulture),
+        ["name"] = s.Name,
+        ["class"] = s.ClassName,
+        ["status"] = s.Status,
+        ["transport_opted"] = s.TransportOpted ? "true" : "false",
+        ["transport_area"] = s.TransportArea,
+        ["father_name"] = s.FatherName,
+        ["mother_name"] = s.MotherName,
+        ["dob"] = s.Dob,
+        ["gender"] = s.Gender,
+        ["contact_no"] = s.ContactNo,
+        ["address"] = s.Address,
+        ["village"] = s.Village,
+        ["admission_fee"] = s.AdmissionFee?.ToString("0.00", CultureInfo.InvariantCulture),
+        ["admission_date"] = s.AdmissionDate,
+        ["previous_school"] = s.PreviousSchool,
+        ["tc_number"] = s.TcNumber,
+        ["birth_certificate_submitted"] = s.BirthCertificateSubmitted ? "true" : "false",
+        ["aadhaar_submitted"] = s.AadhaarSubmitted ? "true" : "false",
+        ["remarks"] = s.Remarks,
+    };
+
+    // ---------------------------------------------------------------- uniqueness
 
     private async Task ValidateStudentUniquenessAsync(string schoolId, int admissionNo, string? name, string? fatherName, string? motherName, string? excludeStudentId = null)
     {
@@ -216,7 +455,7 @@ public class StudentService
         catch (DbUpdateException)
         {
             // Logging the duplicate attempt is best-effort; a failure here must not replace the
-            // duplicate error or leave a failed entity tracked that breaks later saves (e.g. during import).
+            // duplicate error or leave a failed entity tracked that breaks later saves.
             _db.Entry(duplicateLog).State = EntityState.Detached;
         }
 
@@ -235,22 +474,37 @@ public class StudentService
     }
 
     private static bool IsIdentityMatch(Student student, string normalizedName, string normalizedFatherName, string normalizedMotherName)
-    {
-        var studentName = NormalizeName(student.Name);
-        var studentFatherName = NormalizeName(student.FatherName);
-        var studentMotherName = NormalizeName(student.MotherName);
+        => IdentityKey(student.Name, student.FatherName, student.MotherName) is { } key
+            && key == IdentityKeyFromNormalized(normalizedName, normalizedFatherName, normalizedMotherName);
 
-        return (!string.IsNullOrWhiteSpace(normalizedName) && !string.IsNullOrWhiteSpace(studentName) && studentName == normalizedName)
-            && (!string.IsNullOrWhiteSpace(normalizedFatherName) && !string.IsNullOrWhiteSpace(studentFatherName) && studentFatherName == normalizedFatherName)
-            && (!string.IsNullOrWhiteSpace(normalizedMotherName) && !string.IsNullOrWhiteSpace(studentMotherName) && studentMotherName == normalizedMotherName);
-    }
+    /// <summary>
+    /// Duplicate-identity key: normalized name + father's name + mother's name, or null when any of the three is blank
+    /// (an incomplete identity never counts as a duplicate).
+    /// </summary>
+    internal static string? IdentityKey(string? name, string? fatherName, string? motherName)
+        => IdentityKeyFromNormalized(NormalizeName(name), NormalizeName(fatherName), NormalizeName(motherName));
 
-    private static string NormalizeName(string? value)
+    private static string? IdentityKeyFromNormalized(string name, string fatherName, string motherName)
+        => string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(fatherName) || string.IsNullOrWhiteSpace(motherName)
+            ? null
+            : $"{name}|{fatherName}|{motherName}";
+
+    internal static string NormalizeName(string? value)
         => string.IsNullOrWhiteSpace(value) ? string.Empty : Regex.Replace(value.Trim().ToLowerInvariant(), "\\s+", " ");
 
-    private async Task GenerateStudentChargesAsync(Student student, StudentCreateRequest request)
+    // ---------------------------------------------------------------- charge generation
+
+    /// <summary>Everything needed to generate a school's student charges, loaded once (per request or per import).</summary>
+    internal sealed record ChargeGenerationContext(
+        DateTime AcademicStart,
+        string AcademicYear,
+        IReadOnlyDictionary<string, FeeStructure> FeeByClass,
+        IReadOnlyDictionary<string, TransportFee> TransportByArea,
+        IReadOnlyList<ChargeRule> Rules);
+
+    internal async Task<ChargeGenerationContext> LoadChargeContextAsync(string schoolId)
     {
-        var school = await _db.Schools.FindAsync(student.SchoolId);
+        var school = await _db.Schools.AsNoTracking().FirstOrDefaultAsync(s => s.Id == schoolId);
         var startMonth = school?.AcademicYearStartMonth is >= 1 and <= 12 ? school.AcademicYearStartMonth : 4;
         DateTime academicStart;
         string academicYear;
@@ -265,100 +519,80 @@ public class StudentService
         }
         else
         {
-            academicStart = GetAcademicYearStartDate(DateTime.UtcNow, startMonth);
+            academicStart = GetAcademicYearStartDate(_clock.Today, startMonth);
             academicYear = GetAcademicYearText(academicStart);
         }
 
-        var feeStructure = await _db.FeeStructures.FirstOrDefaultAsync(f => f.SchoolId == student.SchoolId && f.ClassId == student.ClassId);
-        var charges = new List<StudentCharge>();
-
-        if (feeStructure is not null)
-        {
-            for (var index = 1; index <= 12; index++)
-            {
-                var due = GetDueDate(academicStart, index);
-                charges.Add(new StudentCharge
-                {
-                    SchoolId = student.SchoolId,
-                    StudentId = student.Id,
-                    ChargeTypeId = "ct-tuition",
-                    ChargeTypeName = "Tuition",
-                    Description = $"Tuition — {due:yyyy-MM}",
-                    Amount = feeStructure.MonthlyTuitionFee,
-                    DueDate = due.ToString("yyyy-MM-dd"),
-                    AcademicYear = academicYear,
-                    Status = "Active",
-                });
-            }
-        }
-
-        if (student.TransportOpted && !string.IsNullOrWhiteSpace(student.TransportArea))
-        {
-            var transportFee = await _db.TransportFees.FirstOrDefaultAsync(t => t.SchoolId == student.SchoolId && t.Area == student.TransportArea);
-            if (transportFee is not null)
-            {
-                for (var index = 1; index <= 12; index++)
-                {
-                    var due = GetDueDate(academicStart, index);
-                    charges.Add(new StudentCharge
-                    {
-                        SchoolId = student.SchoolId,
-                        StudentId = student.Id,
-                        ChargeTypeId = "ct-transport",
-                        ChargeTypeName = "Transport",
-                        Description = $"Transport — {transportFee.Area} — {due:yyyy-MM}",
-                        Amount = transportFee.MonthlyFee,
-                        DueDate = due.ToString("yyyy-MM-dd"),
-                        AcademicYear = academicYear,
-                        Status = "Active",
-                    });
-                }
-            }
-        }
-
-        if (request.AdmissionFee.HasValue && request.AdmissionFee.Value > 0)
-        {
-            var admissionDate = DateTime.TryParse(request.AdmissionDate, out var parsedDate) ? parsedDate : DateTime.UtcNow;
-            charges.Add(new StudentCharge
-            {
-                SchoolId = student.SchoolId,
-                StudentId = student.Id,
-                ChargeTypeId = "ct-admission",
-                ChargeTypeName = "Admission Fee",
-                Description = "Admission fee",
-                Amount = request.AdmissionFee.Value,
-                DueDate = admissionDate.ToString("yyyy-MM-dd"),
-                AcademicYear = academicYear,
-                Status = "Active",
-            });
-        }
-
-        var rules = await _db.ChargeRules
-            .Where(r => r.SchoolId == student.SchoolId && r.AcademicYear == academicYear && (r.ClassId == null || r.ClassId == student.ClassId))
+        var feeByClass = (await _db.FeeStructures.AsNoTracking().Where(f => f.SchoolId == schoolId).ToListAsync())
+            .GroupBy(f => f.ClassId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        // Areas are matched exactly, as the database comparison did before.
+        var transportByArea = (await _db.TransportFees.AsNoTracking().Where(t => t.SchoolId == schoolId).ToListAsync())
+            .GroupBy(t => t.Area, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var rules = await _db.ChargeRules.AsNoTracking()
+            .Where(r => r.SchoolId == schoolId && r.AcademicYear == academicYear)
             .ToListAsync();
 
-        foreach (var rule in rules)
+        return new ChargeGenerationContext(academicStart, academicYear, feeByClass, transportByArea, rules);
+    }
+
+    private List<StudentCharge> BuildInitialCharges(Student student, StudentCreateRequest request, ChargeGenerationContext context)
+    {
+        var charges = new List<StudentCharge>();
+
+        for (var index = 1; index <= 12; index++)
         {
-            var due = GetDueDate(academicStart, rule.MonthIndex);
-            charges.Add(new StudentCharge
-            {
-                SchoolId = student.SchoolId,
-                StudentId = student.Id,
-                ChargeTypeId = rule.ChargeTypeId,
-                ChargeTypeName = rule.ChargeTypeName,
-                Description = rule.Remarks ?? rule.ChargeTypeName,
-                Amount = rule.Amount,
-                DueDate = due.ToString("yyyy-MM-dd"),
-                AcademicYear = academicYear,
-                Status = "Active",
-            });
+            var charge = BuildTuitionCharge(student, context, GetDueDate(context.AcademicStart, index));
+            if (charge is null) break;
+            charges.Add(charge);
         }
 
-        if (charges.Any())
+        for (var index = 1; index <= 12; index++)
         {
-            _db.StudentCharges.AddRange(charges);
+            var charge = BuildTransportCharge(student, context, GetDueDate(context.AcademicStart, index));
+            if (charge is null) break;
+            charges.Add(charge);
         }
+
+        var admissionFee = Money.Round(request.AdmissionFee);
+        if (admissionFee is > 0)
+        {
+            var admissionDate = DateTime.TryParse(request.AdmissionDate, out var parsedDate) ? parsedDate : _clock.Today;
+            charges.Add(NewCharge(student, context, "ct-admission", "Admission Fee", "Admission fee", admissionFee.Value, admissionDate));
+        }
+
+        foreach (var rule in context.Rules.Where(r => r.ClassId == null || r.ClassId == student.ClassId))
+        {
+            var due = GetDueDate(context.AcademicStart, rule.MonthIndex);
+            charges.Add(NewCharge(student, context, rule.ChargeTypeId, rule.ChargeTypeName, rule.Remarks ?? rule.ChargeTypeName, Money.Round(rule.Amount), due));
+        }
+
+        return charges;
     }
+
+    private static StudentCharge? BuildTuitionCharge(Student student, ChargeGenerationContext context, DateTime due)
+        => context.FeeByClass.TryGetValue(student.ClassId, out var fee)
+            ? NewCharge(student, context, TuitionChargeTypeId, "Tuition", $"Tuition — {due:yyyy-MM}", Money.Round(fee.MonthlyTuitionFee), due)
+            : null;
+
+    private static StudentCharge? BuildTransportCharge(Student student, ChargeGenerationContext context, DateTime due)
+        => EffectiveTransportArea(student.TransportOpted, student.TransportArea) is { } area && context.TransportByArea.TryGetValue(area, out var fee)
+            ? NewCharge(student, context, TransportChargeTypeId, "Transport", $"Transport — {fee.Area} — {due:yyyy-MM}", Money.Round(fee.MonthlyFee), due)
+            : null;
+
+    private static StudentCharge NewCharge(Student student, ChargeGenerationContext context, string chargeTypeId, string chargeTypeName, string description, decimal amount, DateTime due) => new()
+    {
+        SchoolId = student.SchoolId,
+        StudentId = student.Id,
+        ChargeTypeId = chargeTypeId,
+        ChargeTypeName = chargeTypeName,
+        Description = description,
+        Amount = amount,
+        DueDate = due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        AcademicYear = context.AcademicYear,
+        Status = "Active",
+    };
 
     private static DateTime GetAcademicYearStartDate(DateTime now, int startMonth)
     {

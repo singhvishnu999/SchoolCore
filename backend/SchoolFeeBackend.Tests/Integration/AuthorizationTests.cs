@@ -91,8 +91,14 @@ public class AuthorizationTests
     [Fact]
     public async Task Admin_creates_staff_only_in_own_school()
     {
+        // Another school is refused outright (no silent rewrite); no school id means the Admin's own school.
+        var otherSchool = $"staff.{Guid.NewGuid():N}"[..20];
+        var refused = await _factory.Admin.PostAsJsonAsync("/api/users", new { username = otherSchool, role = "Staff", schoolId = "some-other-school", password = "Staff#Pass12" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.False(await _factory.WithDbAsync(db => db.AppUsers.AnyAsync(u => u.Username == otherSchool)));
+
         var username = $"staff.{Guid.NewGuid():N}"[..20];
-        var response = await _factory.Admin.PostAsJsonAsync("/api/users", new { username, role = "Staff", schoolId = "some-other-school", password = "Staff#Pass12" });
+        var response = await _factory.Admin.PostAsJsonAsync("/api/users", new { username, role = "Staff", password = "Staff#Pass12" });
 
         await AssertStatusAsync(response, HttpStatusCode.Created);
         var user = await ReadJsonAsync(response);

@@ -8,25 +8,27 @@ namespace SchoolFeeBackend.Application.Services;
 public class DashboardService
 {
     private readonly SchoolFeeContext _db;
+    private readonly SchoolClock _clock;
 
-    public DashboardService(SchoolFeeContext db)
+    public DashboardService(SchoolFeeContext db, SchoolClock? clock = null)
     {
         _db = db;
+        _clock = clock ?? SchoolClock.System;
     }
 
-    public async Task<ExecutiveDashboardDto> GetExecutiveAsync(string? schoolId)
+    public async Task<ExecutiveDashboardDto> GetExecutiveAsync(TenantScope scope)
     {
-        var totalCollected = await _db.Payments.Where(p => p.Status == "Active" && (schoolId == null || p.SchoolId == schoolId)).SumAsync(p => p.AmountReceived);
-        var studentCount = await _db.Students.Where(s => s.Status == "Active" && (schoolId == null || s.SchoolId == schoolId)).CountAsync();
+        var totalCollected = await scope.ApplySchool(_db.Payments, p => p.SchoolId).Where(p => p.Status == "Active").SumAsync(p => p.AmountReceived);
+        var studentCount = await scope.ApplySchool(_db.Students, s => s.SchoolId).Where(s => s.Status == "Active").CountAsync();
 
         var byMonth = new Dictionary<string, (decimal Collected, decimal Due)>();
-        var activeCharges = await _db.StudentCharges.Where(c => c.Status == "Active" && (schoolId == null || c.SchoolId == schoolId)).ToListAsync();
-        var activePayments = await _db.Payments.Where(p => p.Status == "Active" && (schoolId == null || p.SchoolId == schoolId)).ToListAsync();
+        var activeCharges = await scope.ApplySchool(_db.StudentCharges, c => c.SchoolId).Where(c => c.Status == "Active").ToListAsync();
+        var activePayments = await scope.ApplySchool(_db.Payments, p => p.SchoolId).Where(p => p.Status == "Active").ToListAsync();
 
         // Outstanding must net off concessions as well as cash (both are allocated to charges), matching per-student balances.
-        var appliedByCharge = await ActiveAllocationsByChargeAsync(schoolId);
+        var appliedByCharge = await ActiveAllocationsByChargeAsync(scope);
         // Headline due/outstanding are year-to-date: only charges already due count (the year's charges are generated up front).
-        var today = FeeBalance.Today();
+        var today = _clock.TodayIso();
         var (totalDue, totalBalance) = FeeBalance.DueToDate(activeCharges, appliedByCharge, today);
 
         foreach (var charge in activeCharges)
@@ -45,8 +47,7 @@ public class DashboardService
             byMonth[month] = (byMonth[month].Collected + payment.AmountReceived, byMonth[month].Due);
         }
 
-        var classNameByStudent = await _db.Students
-            .Where(s => schoolId == null || s.SchoolId == schoolId)
+        var classNameByStudent = await scope.ApplySchool(_db.Students, s => s.SchoolId)
             .ToDictionaryAsync(s => s.Id, s => s.ClassName);
         var classRows = new Dictionary<string, (decimal Collected, decimal Due)>();
 
@@ -70,9 +71,9 @@ public class DashboardService
         return new ExecutiveDashboardDto(totalDue, totalCollected, totalBalance, studentCount, collectionByMonth, collectionByClass);
     }
 
-    public async Task<List<DefaulterDto>> GetDefaultersAsync(string? schoolId)
+    public async Task<List<DefaulterDto>> GetDefaultersAsync(TenantScope scope)
     {
-        var students = await _db.Students.Where(s => s.Status == "Active" && (schoolId == null || s.SchoolId == schoolId)).ToListAsync();
+        var students = await scope.ApplySchool(_db.Students, s => s.SchoolId).Where(s => s.Status == "Active").ToListAsync();
         var studentIds = students.Select(s => s.Id).ToList();
 
         // Aggregate in two queries instead of 2+ queries per student; same due-to-date rules as the per-student fee status.
@@ -81,8 +82,8 @@ public class DashboardService
             .Where(c => c.Status == "Active" && studentIds.Contains(c.StudentId))
             .ToListAsync())
             .ToLookup(c => c.StudentId);
-        var appliedByCharge = await ActiveAllocationsByChargeAsync(schoolId);
-        var today = FeeBalance.Today();
+        var appliedByCharge = await ActiveAllocationsByChargeAsync(scope);
+        var today = _clock.TodayIso();
 
         var defaulters = new List<DefaulterDto>();
 
@@ -96,16 +97,16 @@ public class DashboardService
         return defaulters.OrderByDescending(d => d.Balance).ToList();
     }
 
-    public async Task<List<ConcessionDto>> GetConcessionsAsync(string? schoolId)
+    public async Task<List<ConcessionDto>> GetConcessionsAsync(TenantScope scope)
     {
-        var payments = await _db.Payments.Where(p => p.ConcessionGiven > 0 && p.Status == "Active" && (schoolId == null || p.SchoolId == schoolId)).ToListAsync();
+        var payments = await scope.ApplySchool(_db.Payments, p => p.SchoolId).Where(p => p.ConcessionGiven > 0 && p.Status == "Active").ToListAsync();
         return payments.Select(p => new ConcessionDto(p.Id, p.StudentName, p.AdmissionNo, p.ClassName, p.PaymentDate, p.ConcessionGiven, p.ReceivedBy)).ToList();
     }
 
     // Active (non-voided) payment allocations per charge id; concessions are allocated too, so they settle charges like cash.
-    private Task<Dictionary<string, decimal>> ActiveAllocationsByChargeAsync(string? schoolId)
-        => _db.Payments
-            .Where(p => p.Status == "Active" && (schoolId == null || p.SchoolId == schoolId))
+    private Task<Dictionary<string, decimal>> ActiveAllocationsByChargeAsync(TenantScope scope)
+        => scope.ApplySchool(_db.Payments, p => p.SchoolId)
+            .Where(p => p.Status == "Active")
             .SelectMany(p => p.Allocations)
             .GroupBy(a => a.StudentChargeId)
             .Select(g => new { ChargeId = g.Key, Total = g.Sum(a => a.AmountApplied) })

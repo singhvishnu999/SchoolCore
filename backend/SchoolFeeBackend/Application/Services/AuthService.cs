@@ -109,18 +109,121 @@ public class AuthService
         });
         await _db.SaveChangesAsync();
 
-        var schoolName = string.Empty;
-        if (user.SchoolId is not null)
-        {
-            var school = await _db.Schools.FindAsync(user.SchoolId);
-            schoolName = school?.Name ?? string.Empty;
-        }
-
         var token = GenerateJwt(user);
-        var authUser = new AuthUserDto(user.Id, user.Username, user.Role, user.SchoolId, string.IsNullOrEmpty(schoolName) ? null : schoolName);
+        var authUser = await GetAuthUserAsync(user.Id) ?? throw new InvalidOperationException("The signed-in account could not be loaded.");
         return new LoginResponse(token, authUser);
     }
 
+    /// <summary>The signed-in user's profile (with school name and current academic year), read from the database.</summary>
+    public async Task<AuthUserDto?> GetAuthUserAsync(string userId)
+    {
+        var row = await _db.AppUsers
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.Role,
+                u.SchoolId,
+                School = _db.Schools.Where(s => s.Id == u.SchoolId).Select(s => new { s.Name, s.CurrentAcademicYear }).FirstOrDefault(),
+            })
+            .SingleOrDefaultAsync();
+        if (row is null)
+        {
+            return null;
+        }
+
+        var schoolId = string.IsNullOrWhiteSpace(row.SchoolId) ? null : row.SchoolId;
+        return new AuthUserDto(
+            row.Id,
+            row.Username,
+            row.Role,
+            schoolId,
+            string.IsNullOrWhiteSpace(row.School?.Name) ? null : row.School.Name,
+            string.IsNullOrWhiteSpace(row.School?.CurrentAcademicYear) ? null : row.School.CurrentAcademicYear);
+    }
+
+    /// <summary>
+    /// Changes the signed-in user's own password. On success the security stamp is rotated (every other session of the
+    /// user is logged out) and a fresh token for the current session is returned in <see cref="ChangePasswordResult.Token"/>.
+    /// </summary>
+    public async Task<ChangePasswordResult> ChangePasswordAsync(string userId, ChangePasswordRequest request)
+    {
+        var user = await _db.AppUsers.SingleOrDefaultAsync(u => u.Id == userId);
+        if (user is null || !user.Active)
+        {
+            return ChangePasswordResult.Failed(null, "The account is no longer available.");
+        }
+
+        if (string.IsNullOrEmpty(request.CurrentPassword) || !_passwordService.VerifyPassword(request.CurrentPassword, user.Password))
+        {
+            _db.AuditLogEntries.Add(new AuditLogEntry
+            {
+                SchoolId = user.SchoolId ?? string.Empty,
+                TableName = "AppUser",
+                RecordId = user.Id,
+                Field = "PasswordChangeFailed",
+                ChangedBy = user.Username,
+                ChangedAt = DateTime.UtcNow.ToString("o"),
+                Reason = "Wrong current password"
+            });
+            await _db.SaveChangesAsync();
+            return ChangePasswordResult.Failed("currentPassword", "The current password is incorrect.");
+        }
+
+        var strengthError = PasswordService.GetStrengthError(request.NewPassword);
+        if (strengthError is not null)
+        {
+            return ChangePasswordResult.Failed("newPassword", strengthError);
+        }
+
+        if (_passwordService.VerifyPassword(request.NewPassword, user.Password))
+        {
+            return ChangePasswordResult.Failed("newPassword", "The new password must be different from the current password.");
+        }
+
+        user.Password = _passwordService.HashPassword(request.NewPassword);
+        user.SecurityStamp = AppUser.NewSecurityStamp();
+        _db.AuditLogEntries.Add(new AuditLogEntry
+        {
+            SchoolId = user.SchoolId ?? string.Empty,
+            TableName = "AppUser",
+            RecordId = user.Id,
+            Field = "Password",
+            ChangedBy = user.Username,
+            ChangedAt = DateTime.UtcNow.ToString("o"),
+            Reason = "Password changed by the user"
+        });
+        await _db.SaveChangesAsync();
+
+        return ChangePasswordResult.Succeeded(GenerateJwt(user));
+    }
+
+    /// <summary>
+    /// Revokes one token (by jti) until it expires, e.g. on logout; other sessions of the same user stay valid.
+    /// Expired revocations are pruned on the way, so the table only ever holds still-valid revoked tokens.
+    /// </summary>
+    public async Task RevokeTokenAsync(string jti, DateTime expiresAtUtc, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        await _db.RevokedTokens.Where(r => r.ExpiresAt < now).ExecuteDeleteAsync(cancellationToken);
+
+        if (expiresAtUtc <= now || await _db.RevokedTokens.AnyAsync(r => r.Jti == jti, cancellationToken))
+        {
+            return;
+        }
+
+        _db.RevokedTokens.Add(new RevokedToken { Jti = jti, ExpiresAt = DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc) });
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // A concurrent logout with the same token already revoked it.
+        }
+    }
 
     private static bool IsLegacyPlaintextMatch(string? storedPassword, string providedPassword)
     {
@@ -134,10 +237,15 @@ public class AuthService
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(storedPassword), Encoding.UTF8.GetBytes(providedPassword));
     }
 
+    /// <summary>Claim carrying <see cref="AppUser.SecurityStamp"/>; tokens whose stamp no longer matches are rejected.</summary>
+    public const string SecurityStampClaim = "sstamp";
+
     private string GenerateJwt(AppUser user)
     {
         var claims = new List<Claim>
         {
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new Claim(SecurityStampClaim, user.SecurityStamp),
             new Claim(JwtRegisteredClaimNames.Sub, user.Id),
             new Claim(JwtRegisteredClaimNames.UniqueName, user.Username),
             new Claim(ClaimTypes.Role, user.Role),
@@ -160,4 +268,11 @@ public class AuthService
 
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
+}
+
+public sealed record ChangePasswordResult(bool Success, string? Token, string ErrorKey, string? Error)
+{
+    public static ChangePasswordResult Succeeded(string token) => new(true, token, string.Empty, null);
+
+    public static ChangePasswordResult Failed(string? key, string error) => new(false, null, key ?? string.Empty, error);
 }

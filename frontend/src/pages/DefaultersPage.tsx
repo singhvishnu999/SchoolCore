@@ -5,9 +5,11 @@ import { dashboardsApi } from '@/api'
 import { ErrorState, LoadingBlock, EmptyState } from '@/components/common/States'
 import { formatCurrency } from '@/lib/utils'
 import type { DefaulterRow } from '@/types'
+import { useTenantKey } from '@/lib/tenant'
 
 export function DefaultersPage() {
-  const { data, isLoading, isError, error, refetch } = useQuery<DefaulterRow[]>({ queryKey: ['dashboard', 'defaulters'], queryFn: dashboardsApi.defaulters })
+  const tenantKey = useTenantKey()
+  const { data, isLoading, isError, error, refetch } = useQuery<DefaulterRow[]>({ queryKey: ['dashboard', 'defaulters', tenantKey], queryFn: dashboardsApi.defaulters })
   const [classFilter, setClassFilter] = useState('')
 
   const classNames = useMemo(() => Array.from(new Set(data?.map((d) => d.className) ?? [])) as string[], [data])

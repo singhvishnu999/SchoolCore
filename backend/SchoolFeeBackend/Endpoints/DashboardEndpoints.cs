@@ -11,23 +11,22 @@ public static class DashboardEndpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
 
-        api.MapGet("/dashboards/executive", async (DashboardService service, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await service.GetExecutiveAsync(schoolId));
-        });
+        // Optional ?schoolId= narrows a SuperAdmin's dashboards to one school; anyone else always gets their own school
+        // and may only pass their own school id (any other value: 403).
+        api.MapGet("/dashboards/executive", async (string? schoolId, DashboardService service, ClaimsPrincipal userPrincipal)
+            => TenantScope.From(userPrincipal).TryNarrow(schoolId, out var scope)
+                ? Results.Ok(await service.GetExecutiveAsync(scope))
+                : Results.Forbid());
 
-        api.MapGet("/dashboards/defaulters", async (DashboardService service, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await service.GetDefaultersAsync(schoolId));
-        });
+        api.MapGet("/dashboards/defaulters", async (string? schoolId, DashboardService service, ClaimsPrincipal userPrincipal)
+            => TenantScope.From(userPrincipal).TryNarrow(schoolId, out var scope)
+                ? Results.Ok(await service.GetDefaultersAsync(scope))
+                : Results.Forbid());
 
-        api.MapGet("/dashboards/concessions", async (DashboardService service, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await service.GetConcessionsAsync(schoolId));
-        });
+        api.MapGet("/dashboards/concessions", async (string? schoolId, DashboardService service, ClaimsPrincipal userPrincipal)
+            => TenantScope.From(userPrincipal).TryNarrow(schoolId, out var scope)
+                ? Results.Ok(await service.GetConcessionsAsync(scope))
+                : Results.Forbid());
 
         return app;
     }

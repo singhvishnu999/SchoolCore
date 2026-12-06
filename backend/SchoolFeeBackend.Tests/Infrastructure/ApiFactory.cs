@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using SchoolFeeBackend.Application.Services;
 using SchoolFeeBackend.Data;
 
 namespace SchoolFeeBackend.Tests.Infrastructure;
@@ -34,6 +35,25 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public HttpClient Staff { get; private set; } = default!;
 
     public string DatabaseName => _database.Name;
+
+    /// <summary>
+    /// When set, the app's business clock (SchoolClock: fee status, payment dates, charge generation...) reads this UTC
+    /// instant instead of the real time. Integration tests share one collection and run sequentially, so a test may
+    /// set it; use <see cref="FreezeClock"/> so it is always reset.
+    /// </summary>
+    public DateTimeOffset? ClockUtcOverride { get; set; }
+
+    /// <summary>Freezes the app's business clock at a UTC instant until the returned handle is disposed.</summary>
+    public IDisposable FreezeClock(DateTimeOffset utcInstant)
+    {
+        ClockUtcOverride = utcInstant;
+        return new ClockReset(this);
+    }
+
+    private sealed class ClockReset(ApiFactory factory) : IDisposable
+    {
+        public void Dispose() => factory.ClockUtcOverride = null;
+    }
 
     public async Task InitializeAsync()
     {
@@ -82,6 +102,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseEnvironment("Development");
         builder.UseSetting(ConnectionStringKey, _database.ConnectionString);
+        builder.ConfigureServices(services => services.AddSingleton(new SchoolClock(() => ClockUtcOverride ?? DateTimeOffset.UtcNow)));
     }
 
     /// <summary>A client without the auth cookie.</summary>

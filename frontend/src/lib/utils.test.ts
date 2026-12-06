@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { cx, formatCurrency, formatDate, formatMonth } from './utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cx, formatCurrency, formatDate, formatMonth, todayIST } from './utils'
 
 describe('formatCurrency', () => {
   it('shows whole rupees without decimals', () => {
@@ -60,5 +60,35 @@ describe('cx', () => {
   it('joins truthy class names and drops falsy ones', () => {
     expect(cx('a', false, null, undefined, '', 'b')).toBe('a b')
     expect(cx()).toBe('')
+  })
+})
+
+describe('todayIST', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is still the same date just before 18:30 UTC (23:59:59 IST)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-06T18:29:59.999Z'))
+    expect(todayIST()).toBe('2026-12-06')
+  })
+
+  it('rolls over to the next date at 18:30 UTC (00:00 IST) while the UTC date has not changed', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-06T18:30:00.000Z'))
+    expect(new Date().toISOString().slice(0, 10)).toBe('2026-12-06')
+    expect(todayIST()).toBe('2026-12-07')
+  })
+
+  it('handles month and year boundaries', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-31T20:00:00Z'))
+    expect(todayIST()).toBe('2027-01-01')
+  })
+
+  it('accepts an explicit instant', () => {
+    expect(todayIST(new Date('2026-04-01T00:00:00Z'))).toBe('2026-04-01')
+    expect(todayIST(new Date('2026-03-31T18:30:00Z'))).toBe('2026-04-01')
   })
 })

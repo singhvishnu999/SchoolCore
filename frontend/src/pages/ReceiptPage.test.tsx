@@ -107,4 +107,33 @@ describe('ReceiptPage', () => {
 
     expect(await screen.findByText('Receipt not found')).toBeInTheDocument()
   })
+
+  it.each(['Admin', 'Staff'] as const)("%s: another school's receipt (404) shows the not-found state", async (role) => {
+    authState.current = makeAuth(makeUser(role))
+    vi.mocked(paymentsApi.get).mockRejectedValue({ problem: { status: 404, title: 'Not Found' } })
+    renderWithProviders(<ReceiptPage />, { route: '/receipts/other-school-pay', path: '/receipts/:id' })
+
+    expect(await screen.findByText('Receipt not found')).toBeInTheDocument()
+    expect(paymentsApi.get).toHaveBeenCalledWith('other-school-pay')
+    expect(screen.queryByText('Green Valley Academy')).not.toBeInTheDocument()
+  })
+
+  it('a server error (not a 404) shows a retryable error instead of "not found"', async () => {
+    vi.mocked(paymentsApi.get).mockRejectedValue({ problem: { status: 500, title: 'Server Error' } })
+    renderReceipt()
+
+    expect(await screen.findByText('Receipt unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it("Admin: the letterhead only ever uses the Admin's own school", async () => {
+    authState.current = makeAuth(makeUser('Admin', { schoolId: 'school-1', schoolName: 'Rohtas Public School' }))
+    vi.mocked(paymentsApi.get).mockResolvedValue(makePayment({ schoolId: 'school-1' }))
+    renderReceipt()
+
+    expect(await screen.findByText('Moresarai, Sasaram, Rohtas')).toBeInTheDocument()
+    expect(screen.getByText('Rohtas Public School')).toBeInTheDocument()
+    expect(screen.queryByText('Green Valley Academy')).not.toBeInTheDocument()
+    expect(screen.queryByText('Boring Road, Patna')).not.toBeInTheDocument()
+  })
 })

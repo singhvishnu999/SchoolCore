@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { ConfirmProvider } from '@/components/common/ConfirmDialog'
 import { createTestQueryClient, makeAuth, makeUser, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
-import { routes } from './router'
+import { PAGE_LOADING_LABEL, routes } from './router'
 
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
@@ -33,8 +33,19 @@ vi.mock('@/api', () => {
   }
 })
 
-/** Let resolved queries settle so late-rendering guards get a chance to show. */
+// Pages are lazy-loaded; import them once up front so the first test doesn't pay the transform cost.
+beforeAll(async () => {
+  await Promise.all([
+    import('@/pages/LoginPage'), import('@/pages/DashboardPage'), import('@/pages/StudentsPage'), import('@/pages/ImportStudentsPage'),
+    import('@/pages/StudentLedgerPage'), import('@/pages/CollectFeePage'), import('@/pages/ReceiptPage'), import('@/pages/DefaultersPage'),
+    import('@/pages/ConcessionsPage'), import('@/pages/ChargeRulesPage'), import('@/pages/TransportFeesPage'), import('@/pages/FeeStructuresPage'),
+    import('@/pages/AuditLogPage'), import('@/pages/ExtraChargesPage'), import('@/pages/SchoolsPage'), import('@/pages/UsersPage'),
+  ])
+}, 30_000)
+
+/** Wait for the lazy page chunk, then let resolved queries settle so late-rendering guards get a chance to show. */
 async function settle() {
+  await waitFor(() => expect(screen.queryByText(PAGE_LOADING_LABEL)).not.toBeInTheDocument())
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 }
 
@@ -67,8 +78,8 @@ const adminOnlyRoutes = [
 
 describe('route access control', () => {
   describe.each(adminOnlyRoutes)('%s', (path) => {
-    it.each<Role>(['Staff', 'Accountant'])('blocks %s', async (role) => {
-      renderAt(path, role)
+    it('blocks Staff', async () => {
+      renderAt(path, 'Staff')
       expect(await screen.findByText(RESTRICTED)).toBeInTheDocument()
     })
 
@@ -81,16 +92,10 @@ describe('route access control', () => {
   })
 
   describe('/collect-fee', () => {
-    it.each<Role>(['Staff', 'Admin', 'SuperAdmin'])('allows %s', (role) => {
+    it.each<Role>(['Staff', 'Admin', 'SuperAdmin'])('allows %s', async (role) => {
       renderAt('/collect-fee', role)
+      expect(await screen.findByRole('button', { name: /Collect Fee & Generate Receipt/ })).toBeInTheDocument()
       expect(screen.queryByText(RESTRICTED)).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /Collect Fee & Generate Receipt/ })).toBeInTheDocument()
-    })
-
-    it('blocks Accountant', () => {
-      renderAt('/collect-fee', 'Accountant')
-      expect(screen.getByText(RESTRICTED)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Collect Fee & Generate Receipt/ })).not.toBeInTheDocument()
     })
   })
 
@@ -102,11 +107,11 @@ describe('route access control', () => {
 
   it.each(['/', '/students', '/collect-fee', '/audit-log', '/receipts/abc'])(
     'redirects unauthenticated users from %s to /login, remembering where they came from',
-    (path) => {
+    async (path) => {
       const router = renderAt(path, null)
       expect(router.state.location.pathname).toBe('/login')
       expect((router.state.location.state as { from?: { pathname: string } })?.from?.pathname).toBe(path)
-      expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
     },
   )
 
@@ -120,5 +125,14 @@ describe('route access control', () => {
     )
     expect(router.state.location.pathname).toBe('/students')
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('lazy-loaded routes', () => {
+  it('renders the app shell immediately and the lazy page once its chunk has loaded', async () => {
+    renderAt('/defaulters', 'Admin')
+    expect(screen.getByRole('banner')).toBeInTheDocument()
+    await settle()
+    expect(screen.queryByText(PAGE_LOADING_LABEL)).not.toBeInTheDocument()
   })
 })

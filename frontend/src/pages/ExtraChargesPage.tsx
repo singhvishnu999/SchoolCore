@@ -5,9 +5,16 @@ import { RoleGuard } from '@/components/common/Guards'
 import { useConfirm } from '@/components/common/ConfirmDialog'
 import { LoadingBlock } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
-
+import { useAuth } from '@/context/AuthContext'
+import { getErrorMessage } from '@/lib/errors'
+import { todayIST } from '@/lib/utils'
+import { isSuperAdmin, useTenantKey } from '@/lib/tenant'
 
 export function ExtraChargesPage() {
+  const { user, hasRole } = useAuth()
+  // Staff can't use this screen: don't fire any requests for them (the RoleGuard below shows "Restricted").
+  const canManage = hasRole('SuperAdmin', 'Admin')
+  const tenantKey = useTenantKey()
   const queryClient = useQueryClient()
   const confirm = useConfirm()
   const [studentId, setStudentId] = useState('')
@@ -25,10 +32,12 @@ export function ExtraChargesPage() {
   const [editRemarks, setEditRemarks] = useState('')
   const [errors, setErrors] = useState<string[] | null>(null)
 
-  const { data: students, isLoading: studentsLoading } = useQuery({ queryKey: ['students'], queryFn: () => studentsApi.list({ classId: undefined }), enabled: true })
-  const { data: chargeTypes, isLoading: chargeTypesLoading } = useQuery({ queryKey: ['charge-types'], queryFn: chargeTypesApi.list })
-  const { data: schools, isLoading: schoolsLoading } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const { data: ledger, isLoading: ledgerLoading } = useQuery({ queryKey: ['student', studentId, 'ledger'], queryFn: () => studentsApi.ledger(studentId), enabled: !!studentId })
+  const { data: students, isLoading: studentsLoading } = useQuery({ queryKey: ['students', 'all', tenantKey], queryFn: () => studentsApi.list(), enabled: canManage })
+  const { data: chargeTypes, isLoading: chargeTypesLoading } = useQuery({ queryKey: ['charge-types', tenantKey], queryFn: chargeTypesApi.list, enabled: canManage })
+  // Only a SuperAdmin needs the school list (to find the student's school); an Admin uses their own school's year.
+  const superAdmin = isSuperAdmin(user)
+  const { data: schools, isLoading: schoolsLoading } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: canManage && superAdmin })
+  const { data: ledger, isLoading: ledgerLoading } = useQuery({ queryKey: ['student', studentId, 'ledger', tenantKey], queryFn: () => studentsApi.ledger(studentId), enabled: canManage && !!studentId })
 
   const selectedStudent = students?.find((s: { id: string }) => s.id === studentId)
   const selectedChargeType = chargeTypes?.find((type: { id: string }) => type.id === chargeTypeId)
@@ -46,19 +55,20 @@ export function ExtraChargesPage() {
     }
   }, [studentId])
 
+  const studentAcademicYear = superAdmin
+    ? schools?.find((item: any) => item.id === selectedStudent?.schoolId)?.currentAcademicYear
+    : user?.currentAcademicYear ?? undefined
+
   useEffect(() => {
-    if (!studentId || !selectedStudent || !schools) return
-    const school = schools.find((item: any) => item.id === selectedStudent.schoolId)
-    if (school?.currentAcademicYear) {
-      setAcademicYear(school.currentAcademicYear)
-    }
-  }, [studentId, selectedStudent, schools])
+    if (!studentId || !selectedStudent || !studentAcademicYear) return
+    setAcademicYear(studentAcademicYear)
+  }, [studentId, selectedStudent, studentAcademicYear])
 
   const addChargeMutation = useMutation({
     mutationFn: () => studentsApi.addCharge(studentId, {
       chargeTypeId,
       chargeTypeName: selectedChargeType?.name ?? chargeTypeId,
-      date: new Date().toISOString().split('T')[0],
+      date: todayIST(),
       description: description || undefined,
       remarks: remarks || undefined,
       amount,
@@ -72,15 +82,14 @@ export function ExtraChargesPage() {
       setRemarks('')
       setAmount(0)
       setDueDate('')
-      const defaultAcademicYear = schools?.find((item: any) => item.id === selectedStudent?.schoolId)?.currentAcademicYear ?? ''
-      setAcademicYear(defaultAcademicYear)
+      setAcademicYear(studentAcademicYear ?? '')
       queryClient.invalidateQueries({ queryKey: ['students'] })
       queryClient.invalidateQueries({ queryKey: ['student', studentId] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (err: any) => {
       setMessage(null)
-      setErrors([err?.message ?? 'Failed to add extra charge.'])
+      setErrors([getErrorMessage(err, 'Failed to add extra charge.')])
     },
   })
 
@@ -104,7 +113,7 @@ export function ExtraChargesPage() {
     },
     onError: (err: any) => {
       setMessage(null)
-      setErrors([err?.message ?? 'Failed to update charge.'])
+      setErrors([getErrorMessage(err, 'Failed to update charge.')])
     },
   })
 
@@ -115,15 +124,14 @@ export function ExtraChargesPage() {
       queryClient.invalidateQueries({ queryKey: ['student', studentId] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
-    onError: () => {
+    onError: (err: unknown) => {
       setMessage(null)
-      setErrors(['Failed to delete charge.'])
+      setErrors([getErrorMessage(err, 'Failed to delete charge.')])
     },
   })
 
-  if (studentsLoading || chargeTypesLoading || ledgerLoading || schoolsLoading) return <LoadingBlock />
-
-  const activeCharges = ledger?.charges ?? []
+  if (!canManage) return <RoleGuard roles={['SuperAdmin', 'Admin']}>{null}</RoleGuard>
+  if (studentsLoading || chargeTypesLoading || ledgerLoading || (superAdmin && schoolsLoading)) return <LoadingBlock />
 
   return (
     <RoleGuard roles={['SuperAdmin', 'Admin']}>

@@ -98,6 +98,16 @@ describe('apiClient response interceptor', () => {
       expect((problemListener.mock.calls[0][0] as CustomEvent).detail).toEqual({ kind: 'problem', problem: error.problem })
     })
 
+    it('does not raise the global toast for a 404 ProblemDetails (pages show their own not-found state)', async () => {
+      // The API answers 404 for another school's records; ASP.NET status-code pages give it a ProblemDetails body.
+      const body = { type: 'https://tools.ietf.org/html/rfc9110#section-15.5.5', title: 'Not Found', status: 404 }
+
+      const error = await apiClient.get('/students/other-school-id', { adapter: failWith(404, body) }).catch((e) => e)
+
+      expect(error.problem).toMatchObject({ title: 'Not Found', status: 404 })
+      expect(problemListener).not.toHaveBeenCalled()
+    })
+
     it('wraps other object bodies as problem.detail', async () => {
       const body = { message: 'boom' }
 

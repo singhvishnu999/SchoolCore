@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
 import { useConfirm } from '@/components/common/ConfirmDialog'
 import ValidationSummary from '@/components/common/ValidationSummary'
@@ -7,11 +7,19 @@ import { Link } from 'react-router-dom'
 import { studentsApi, transportFeesApi, feeStructuresApi, schoolsApi } from '@/api'
 import { ErrorState, LoadingBlock, EmptyState } from '@/components/common/States'
 import { StampBadge } from '@/components/common/StampBadge'
+import { Pagination, totalPagesOf } from '@/components/common/Pagination'
+import { getErrorMessage } from '@/lib/errors'
+import { useDebouncedValue } from '@/lib/useDebouncedValue'
+import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
+
+export const STUDENTS_PAGE_SIZE = 25
 
 export function StudentsPage() {
   const { user } = useAuth()
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search.trim(), 300)
   const [classId, setClassId] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [admissionNo, setAdmissionNo] = useState(0)
   const [name, setName] = useState('')
@@ -33,27 +41,49 @@ export function StudentsPage() {
   const [contactNo, setContactNo] = useState('')
   const [admissionDate, setAdmissionDate] = useState('')
   const [status, setStatus] = useState('Active')
-  const [schoolId, setSchoolId] = useState(user?.schoolId ?? '')
+  // Only a SuperAdmin picks a school; everyone else is implicitly scoped to their own school by the API.
+  const superAdmin = isSuperAdmin(user)
+  const [schoolId, setSchoolId] = useState('')
 
   const queryClient = useQueryClient()
   const confirm = useConfirm()
-  const { data: classes } = useQuery({ queryKey: ['classes'], queryFn: studentsApi.classes })
-  const { data: transportationFees } = useQuery({ queryKey: ['transport-fees'], queryFn: transportFeesApi.list })
-  const { data: feeStructures } = useQuery({ queryKey: ['fee-structures'], queryFn: feeStructuresApi.list })
-  const { data: schools } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const filteredClasses = user?.role === 'SuperAdmin'
+  const tenantKey = useTenantKey()
+  const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  const { data: transportationFees } = useQuery({ queryKey: ['transport-fees', tenantKey], queryFn: transportFeesApi.list })
+  const { data: feeStructures } = useQuery({ queryKey: ['fee-structures', tenantKey], queryFn: feeStructuresApi.list })
+  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
+  const filteredClasses = superAdmin
     ? classes?.filter((c) => !schoolId || c.schoolId === schoolId)
     : classes?.filter((c) => c.schoolId === user?.schoolId)
-  const { data: students, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['students', { search, classId, schoolId }],
-    queryFn: () => studentsApi.list({ search: search || undefined, classId: classId || undefined, schoolId: user?.role === 'SuperAdmin' ? schoolId || undefined : undefined }),
-  })
+  // Any filter change starts again from page 1 (derived, so no extra request for the stale page).
+  const filterKey = JSON.stringify([debouncedSearch, classId, statusFilter, schoolId])
+  const [paging, setPaging] = useState({ key: filterKey, page: 1 })
+  const page = paging.key === filterKey ? paging.page : 1
+  const setPage = (next: number) => setPaging({ key: filterKey, page: next })
 
-  // GET /students ignores the schoolId query param (it scopes only by the caller's claim), so a
-  // SuperAdmin's school filter must be applied client-side.
-  const visibleStudents = user?.role === 'SuperAdmin' && schoolId
-    ? students?.filter((s: { schoolId: string }) => s.schoolId === schoolId)
-    : students
+  // Server-side paging and filtering. schoolId is only sent (and only honoured by the backend) for SuperAdmin.
+  const listParams = {
+    search: debouncedSearch || undefined,
+    classId: classId || undefined,
+    status: statusFilter || undefined,
+    schoolId: schoolIdForRequest(user, schoolId),
+    page,
+    pageSize: STUDENTS_PAGE_SIZE,
+  }
+  const { data: studentPage, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ['students', 'paged', listParams, tenantKey],
+    queryFn: () => studentsApi.listPaged(listParams),
+    placeholderData: keepPreviousData,
+  })
+  const visibleStudents = studentPage?.items
+  const totalStudents = studentPage?.total ?? 0
+
+  // If the current page emptied (e.g. its last student was deleted), step back to the last page.
+  useEffect(() => {
+    if (!studentPage || isFetching) return
+    const lastPage = totalPagesOf(studentPage.total, studentPage.pageSize || STUDENTS_PAGE_SIZE)
+    if (page > lastPage) setPaging({ key: filterKey, page: lastPage })
+  }, [studentPage, isFetching, page, filterKey])
 
   const selectedTransport = transportationFees?.find((f) => f.area === transportArea)
   const selectedFeeStructure = feeStructures?.find((f) => f.classId === selectedClassId)
@@ -83,7 +113,7 @@ export function StudentsPage() {
         contactNo: contactNo || undefined,
         admissionDate: admissionDate || undefined,
         status,
-        schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined,
+        schoolId: schoolIdForRequest(user, schoolId),
       })
     },
     onSuccess: () => {
@@ -110,37 +140,26 @@ export function StudentsPage() {
       setStatus('Active')
       setShowCreate(false)
     },
-    onError: (err: any) => {
-      const parse = (e: any) => {
-        if (!e) return ['Request failed']
-        if (e.validation) {
-          const arr: string[] = []
-          Object.values(e.validation).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        if (e.problem) return [e.problem.title ?? String(e.problem.detail) ?? 'Request failed']
-        if (e.response?.data?.errors) {
-          const arr: string[] = []
-          Object.values(e.response.data.errors).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        return [e.message ?? 'Request failed']
-      }
-      setApiErrors(parse(err))
+    onError: (err: unknown) => {
+      setApiErrors([getErrorMessage(err, 'Failed to create student.')])
     }
   })
 
   const [apiErrors, setApiErrors] = useState<string[] | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const deleteStudentMutation = useMutation({
     mutationFn: (id: string) => studentsApi.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['students'] })
+      setDeleteError(null)
       setMessage('Student deleted successfully.')
     },
-    onError: () => {
-      setApiErrors(['Failed to delete student.'])
+    onError: (err: unknown) => {
+      // e.g. 409 when the student already has payments.
+      setMessage(null)
+      setDeleteError(getErrorMessage(err, 'Failed to delete student.'))
     },
   })
 
@@ -180,7 +199,7 @@ export function StudentsPage() {
               <label className="field-label">Student Name</label>
               <input className="field-input" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
-            {user?.role === 'SuperAdmin' && (
+            {superAdmin && (
               <div>
                 <label className="field-label">School</label>
                 <select
@@ -329,19 +348,22 @@ export function StudentsPage() {
       )}
 
       {message && (
-        <div className="rounded bg-emerald-100 border border-emerald-200 p-3 text-emerald-900">
+        <div role="status" className="rounded bg-emerald-100 border border-emerald-200 p-3 text-emerald-900">
           {message}
         </div>
       )}
+      {deleteError && <ValidationSummary errors={[deleteError]} />}
       <div className="flex flex-col sm:flex-row gap-3">
         <input
           className="field-input sm:max-w-xs"
+          aria-label="Search students"
           placeholder="Search by name or admission no."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {user?.role === 'SuperAdmin' && (
+        {superAdmin && (
           <select
+            aria-label="Filter by school"
             className="field-input sm:max-w-[180px]"
             value={schoolId}
             onChange={(e) => {
@@ -355,11 +377,17 @@ export function StudentsPage() {
             ))}
           </select>
         )}
-        <select className="field-input sm:max-w-[180px]" value={classId} onChange={(e) => setClassId(e.target.value)}>
+        <select aria-label="Filter by class" className="field-input sm:max-w-[180px]" value={classId} onChange={(e) => setClassId(e.target.value)}>
           <option value="">All classes</option>
           {filteredClasses?.map((c) => (
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
+        </select>
+        <select aria-label="Filter by status" className="field-input sm:max-w-[160px]" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="">All statuses</option>
+          <option value="Active">Active</option>
+          <option value="Left">Left</option>
+          <option value="Alumni">Alumni</option>
         </select>
       </div>
 
@@ -367,10 +395,11 @@ export function StudentsPage() {
         {isLoading ? (
           <LoadingBlock />
         ) : isError ? (
-          <ErrorState title="Students unavailable" hint={error?.message ?? 'Server is unreachable. Please refresh or try again.'} onRetry={() => refetch()} />
+          <ErrorState title="Students unavailable" hint={getErrorMessage(error, 'Server is unreachable. Please refresh or try again.')} onRetry={() => refetch()} />
         ) : !visibleStudents?.length ? (
           <EmptyState title="No students found" hint="Try a different search or class filter." />
         ) : (
+          <>
           <table className="w-full table-ledger">
             <thead>
               <tr>
@@ -411,6 +440,8 @@ export function StudentsPage() {
               ))}
             </tbody>
           </table>
+          <Pagination page={page} pageSize={studentPage?.pageSize || STUDENTS_PAGE_SIZE} total={totalStudents} onPageChange={setPage} disabled={isFetching} />
+          </>
         )}
       </div>
     </div>

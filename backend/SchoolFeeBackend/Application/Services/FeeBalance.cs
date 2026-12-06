@@ -7,8 +7,9 @@ namespace SchoolFeeBackend.Application.Services;
 // allocated against all outstanding charges, including upcoming ones (see PaymentService).
 public static class FeeBalance
 {
-    // Same clock as Payment.PaymentDate: the UTC calendar date as yyyy-MM-dd, the format DueDate is stored in.
-    public static string Today() => DateTime.UtcNow.ToString("yyyy-MM-dd");
+    // Same clock as Payment.PaymentDate: the IST calendar date as yyyy-MM-dd, the format DueDate is stored in.
+    // Services use their injected SchoolClock; this is the production clock for callers without one.
+    public static string Today() => SchoolClock.System.TodayIso();
 
     // A missing or unreadable due date counts as due, so a malformed charge never silently drops out of arrears.
     public static bool IsDueBy(string? dueDate, string today)

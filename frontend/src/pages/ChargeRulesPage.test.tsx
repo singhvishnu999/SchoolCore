@@ -48,6 +48,18 @@ describe('ChargeRulesPage', () => {
     expect(within(table).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
   })
 
+  it('hides the Add Charge Type form from Admin and shows it to SuperAdmin', async () => {
+    const { unmount } = renderPage('Admin')
+    await chargeTypesTable()
+    expect(screen.queryByRole('button', { name: 'Add Charge Type' })).not.toBeInTheDocument()
+    expect(screen.getByText(/managed by the SuperAdmin/i)).toBeInTheDocument()
+    unmount()
+
+    renderPage('SuperAdmin')
+    await chargeTypesTable()
+    expect(screen.getByRole('button', { name: 'Add Charge Type' })).toBeInTheDocument()
+  })
+
   it('still lets Admin delete charge rules', async () => {
     renderPage('Admin')
     const rulesTable = (await screen.findByRole('columnheader', { name: 'Actions' })).closest('table') as HTMLTableElement
@@ -88,5 +100,17 @@ describe('ChargeRulesPage', () => {
     renderPage('Staff')
     expect(screen.getByText('Restricted')).toBeInTheDocument()
     expect(chargeTypesApi.list).not.toHaveBeenCalled()
+  })
+
+  it('shows the 409 message when the charge type is still in use', async () => {
+    vi.mocked(chargeTypesApi.delete).mockRejectedValue({ problem: { detail: { message: 'Charge type is used by 3 charges and cannot be deleted.' } } })
+    renderPage('SuperAdmin')
+    const table = await chargeTypesTable()
+    const user = userEvent.setup()
+
+    await user.click(within(table).getAllByRole('button', { name: 'Delete' })[0])
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(await screen.findByText('Charge type is used by 3 charges and cannot be deleted.')).toBeInTheDocument()
   })
 })

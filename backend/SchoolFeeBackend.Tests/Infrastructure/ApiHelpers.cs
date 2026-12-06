@@ -11,7 +11,8 @@ public static class ApiHelpers
 
     public static int NextAdmissionNo() => Interlocked.Increment(ref _nextAdmissionNo);
 
-    public static string Today() => DateTime.UtcNow.ToString("yyyy-MM-dd");
+    /// <summary>Today's business date (IST, yyyy-MM-dd), the same clock the app uses when not frozen.</summary>
+    public static string Today() => SchoolFeeBackend.Application.Services.SchoolClock.System.TodayIso();
 
     /// <summary>
     /// Creates a student in the seeded school via the API. Nursery has a fee structure (500/month), so the student

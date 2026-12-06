@@ -15,9 +15,8 @@ public class ChargeRuleService
         _db = db;
     }
 
-    public Task<List<ChargeRuleDto>> GetChargeRulesAsync(string? schoolId)
-        => _db.ChargeRules
-            .Where(r => schoolId == null || r.SchoolId == schoolId)
+    public Task<List<ChargeRuleDto>> GetChargeRulesAsync(TenantScope scope)
+        => scope.ApplySchool(_db.ChargeRules, r => r.SchoolId)
             .Select(r => new ChargeRuleDto(r.Id, r.SchoolId, r.ClassId, r.ClassName, r.ChargeTypeId, r.ChargeTypeName, r.MonthIndex, r.Amount, r.Mandatory, r.Remarks, r.AcademicYear)).ToListAsync();
 
     // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
@@ -35,11 +34,14 @@ public class ChargeRuleService
         }
     }
 
-    public async Task<ChargeRuleDto> CreateChargeRuleAsync(string? schoolId, ChargeRuleCreateRequest request)
+    /// <param name="scope">The caller's scope, already narrowed by any explicit schoolId (see <see cref="TenantScope.TryNarrow"/>).</param>
+    public async Task<ChargeRuleDto> CreateChargeRuleAsync(TenantScope scope, ChargeRuleCreateRequest request)
     {
+        request = request with { Amount = Money.Round(request.Amount) };
         ValidateRuleValues(request);
 
-        if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
+        var schoolId = scope.SchoolId;
+        if (string.IsNullOrWhiteSpace(schoolId) && scope.IsSuperAdmin && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
             schoolId = classroom?.SchoolId;
@@ -47,8 +49,10 @@ public class ChargeRuleService
 
         if (string.IsNullOrWhiteSpace(schoolId))
         {
-            throw new ArgumentException("SchoolId is required to create a charge rule.", nameof(schoolId));
+            throw new ArgumentException("SchoolId is required to create a charge rule.", nameof(scope));
         }
+
+        await EnsureClassInSchoolAsync(request.ClassId, schoolId);
 
         var rule = new ChargeRule
         {
@@ -69,26 +73,29 @@ public class ChargeRuleService
         return new ChargeRuleDto(rule.Id, rule.SchoolId, rule.ClassId, rule.ClassName, rule.ChargeTypeId, rule.ChargeTypeName, rule.MonthIndex, rule.Amount, rule.Mandatory, rule.Remarks, rule.AcademicYear);
     }
 
-    public async Task<ChargeRuleDto?> UpdateChargeRuleAsync(string id, string? schoolId, ChargeRuleCreateRequest request)
+    /// <param name="scope">The caller's scope: a rule outside it is reported as not found (null).</param>
+    /// <param name="targetSchoolId">The school the rule should belong to after the update (the caller's own school for
+    /// non-SuperAdmins; for a SuperAdmin the explicit schoolId, else the class's school, else the rule's current school).</param>
+    public async Task<ChargeRuleDto?> UpdateChargeRuleAsync(string id, TenantScope scope, string? targetSchoolId, ChargeRuleCreateRequest request)
     {
+        request = request with { Amount = Money.Round(request.Amount) };
         ValidateRuleValues(request);
 
         var rule = await _db.ChargeRules.FindAsync(id);
-        if (rule is null || (!string.IsNullOrWhiteSpace(schoolId) && rule.SchoolId != schoolId))
+        if (rule is null || !scope.CanAccess(rule.SchoolId))
         {
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
+        var schoolId = scope.IsSuperAdmin ? targetSchoolId : scope.SchoolId;
+        if (string.IsNullOrWhiteSpace(schoolId) && scope.IsSuperAdmin && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
             schoolId = classroom?.SchoolId;
         }
 
-        if (string.IsNullOrWhiteSpace(schoolId))
-        {
-            throw new ArgumentException("SchoolId is required to update a charge rule.", nameof(schoolId));
-        }
+        schoolId = string.IsNullOrWhiteSpace(schoolId) ? rule.SchoolId : schoolId;
+        await EnsureClassInSchoolAsync(request.ClassId, schoolId);
 
         rule.SchoolId = schoolId;
         rule.ClassId = string.IsNullOrWhiteSpace(request.ClassId) ? null : request.ClassId;
@@ -105,10 +112,10 @@ public class ChargeRuleService
         return new ChargeRuleDto(rule.Id, rule.SchoolId, rule.ClassId, rule.ClassName, rule.ChargeTypeId, rule.ChargeTypeName, rule.MonthIndex, rule.Amount, rule.Mandatory, rule.Remarks, rule.AcademicYear);
     }
 
-    public async Task<bool> DeleteChargeRuleAsync(string id, string? schoolId)
+    public async Task<bool> DeleteChargeRuleAsync(string id, TenantScope scope)
     {
         var rule = await _db.ChargeRules.FindAsync(id);
-        if (rule is null || (!string.IsNullOrWhiteSpace(schoolId) && rule.SchoolId != schoolId))
+        if (rule is null || !scope.CanAccess(rule.SchoolId))
         {
             return false;
         }
@@ -116,6 +123,16 @@ public class ChargeRuleService
         _db.ChargeRules.Remove(rule);
         await _db.SaveChangesAsync();
         return true;
+    }
+
+    // A rule may only target a class of its own school; another school's class id is rejected exactly like an unknown one.
+    private async Task EnsureClassInSchoolAsync(string? classId, string schoolId)
+    {
+        if (string.IsNullOrWhiteSpace(classId)) return;
+        if (!await _db.ClassRooms.AnyAsync(c => c.Id == classId && c.SchoolId == schoolId))
+        {
+            throw new ValidationException("The selected class does not exist for this school.");
+        }
     }
 
     public Task<List<ChargeTypeDto>> GetChargeTypesAsync()
@@ -155,6 +172,17 @@ public class ChargeRuleService
         if (chargeType is null)
         {
             return false;
+        }
+
+        // Charges and rules keep the type id; deleting it would leave them pointing at nothing (no FK guards this).
+        var usedByCharges = await _db.StudentCharges.AnyAsync(c => c.ChargeTypeId == id);
+        var usedByRules = await _db.ChargeRules.AnyAsync(r => r.ChargeTypeId == id);
+        if (usedByCharges || usedByRules)
+        {
+            var usages = new List<string>();
+            if (usedByCharges) usages.Add("student charges");
+            if (usedByRules) usages.Add("charge rules");
+            throw new InvalidOperationException($"The charge type '{chargeType.Name}' is used by {string.Join(" and ", usages)} and cannot be deleted.");
         }
 
         _db.ChargeTypes.Remove(chargeType);

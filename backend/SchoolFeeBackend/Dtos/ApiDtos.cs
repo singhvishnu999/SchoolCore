@@ -5,9 +5,14 @@ namespace SchoolFeeBackend.Dtos;
 public record LoginRequest([property: Required][property: StringLength(100)] string Username, [property: Required][property: StringLength(100)] string Password);
 public record LoginResponse(string Token, AuthUserDto User);
 
-public record AuthUserDto(string Id, string Username, string Role, string? SchoolId, string? SchoolName);
+public record AuthUserDto(string Id, string Username, string Role, string? SchoolId, string? SchoolName, string? CurrentAcademicYear);
+public record ChangePasswordRequest([property: Required][property: StringLength(100)] string CurrentPassword, [property: Required][property: StringLength(100)] string NewPassword);
+public record ResetPasswordRequest([property: Required][property: StringLength(100)] string NewPassword);
 
 public record UserCreateRequest([property: Required][property: StringLength(100, MinimumLength = 3)] string Username, [property: Required][property: RegularExpression("SuperAdmin|Admin|Staff")] string Role, string? SchoolId, [property: Required][property: StringLength(100, MinimumLength = 8)] string? Password, string? Remarks);
+// Role membership ("SuperAdmin" | "Admin" | "Staff", trimmed, case-sensitive) is checked by UserService rather than a
+// RegularExpression attribute so that an unknown role is reported under the "role" key of the API contract.
+public record UserUpdateRequest([property: Required][property: StringLength(50)] string Role, [property: StringLength(100)] string? SchoolId, [property: StringLength(500)] string? Remarks);
 public record UserDto(string Id, string? SchoolId, string Username, string Role, bool Active, string? LastLogin, string? Remarks);
 public record ActiveUserRequest(bool Active);
 

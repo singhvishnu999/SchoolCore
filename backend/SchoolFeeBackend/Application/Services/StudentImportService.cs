@@ -20,21 +20,25 @@ public class StudentImportService
         _db = db;
     }
 
-    public record ImportResult(int ImportedCount, int FailedCount, IEnumerable<string> Errors);
-
     private const long MaxFileSizeBytes = 10 * 1024 * 1024;
     private const int MaxDataRows = 5000;
 
-    public async Task<ImportResult> ImportAsync(Stream stream, string? schoolId)
+    /// <summary>
+    /// Validates every row first (required fields, class, duplicates within the file and against the school's existing
+    /// students). With dryRun nothing is saved and ImportedCount is the number of valid rows. Otherwise the import is
+    /// all-or-nothing: if any row fails nothing is saved and the errors are returned; if all rows are valid every student,
+    /// its generated charges and its audit entry are saved in one transaction.
+    /// </summary>
+    public async Task<ImportResult> ImportAsync(Stream stream, string? schoolId, bool dryRun = false, string? changedBy = null)
     {
         if (string.IsNullOrWhiteSpace(schoolId))
         {
-            return new ImportResult(0, 0, new[] { "SchoolId is required to import students." });
+            return new ImportResult(0, 0, new[] { "SchoolId is required to import students." }, dryRun);
         }
 
         if (stream.CanSeek && stream.Length > MaxFileSizeBytes)
         {
-            return new ImportResult(0, 0, new[] { $"The file is too large. Maximum allowed size is {MaxFileSizeBytes / (1024 * 1024)} MB." });
+            return new ImportResult(0, 0, new[] { $"The file is too large. Maximum allowed size is {MaxFileSizeBytes / (1024 * 1024)} MB." }, dryRun);
         }
 
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
@@ -52,7 +56,7 @@ public class StudentImportService
         }
         catch (Exception)
         {
-            return new ImportResult(0, 0, new[] { "The uploaded file could not be read. Please upload a valid Excel file (.xlsx or .xls)." });
+            return new ImportResult(0, 0, new[] { "The uploaded file could not be read. Please upload a valid Excel file (.xlsx or .xls)." }, dryRun);
         }
 
         var tables = ds.Tables.Cast<DataTable>()
@@ -60,7 +64,7 @@ public class StudentImportService
             .ToList();
         if (!tables.Any())
         {
-            return new ImportResult(0, 0, Array.Empty<string>());
+            return new ImportResult(0, 0, Array.Empty<string>(), dryRun);
         }
 
         var studentMasterTable = tables.FirstOrDefault(t => string.Equals(t.TableName, "Student Master", StringComparison.OrdinalIgnoreCase));
@@ -157,13 +161,13 @@ public class StudentImportService
 
         if (!tableHeaderMaps.Any())
         {
-            return new ImportResult(0, 0, new[] { "No worksheet with required student headers was found. Expected headers include Admission No, Student Name, and Class." });
+            return new ImportResult(0, 0, new[] { "No worksheet with required student headers was found. Expected headers include Admission No, Student Name, and Class." }, dryRun);
         }
 
         var totalDataRows = tableHeaderMaps.Sum(map => map.Table.Rows.Count - map.HeaderRowIndex - 1);
         if (totalDataRows > MaxDataRows)
         {
-            return new ImportResult(0, 0, new[] { $"The file contains {totalDataRows} rows. A maximum of {MaxDataRows} rows can be imported at once." });
+            return new ImportResult(0, 0, new[] { $"The file contains {totalDataRows} rows. A maximum of {MaxDataRows} rows can be imported at once." }, dryRun);
         }
 
         // Classes are resolved only within the target school (class names such as "Class 1" repeat across schools).
@@ -172,7 +176,21 @@ public class StudentImportService
             .Where(c => c.SchoolId == schoolId)
             .ToListAsync();
 
-        var imported = 0;
+        // Loaded once for the whole file (not per row): duplicate checks and charge generation inputs.
+        var existingStudents = await _db.Students
+            .AsNoTracking()
+            .Where(s => s.SchoolId == schoolId)
+            .Select(s => new { s.AdmissionNo, s.Name, s.FatherName, s.MotherName })
+            .ToListAsync();
+        var existingAdmissionNos = existingStudents.Select(s => s.AdmissionNo).ToHashSet();
+        var existingIdentities = existingStudents
+            .Select(s => StudentService.IdentityKey(s.Name, s.FatherName, s.MotherName))
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        var admissionNoRowsInFile = new Dictionary<int, int>();
+        var identityRowsInFile = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        var validRows = new List<(StudentCreateRequest Request, ClassRoom ClassRoom)>();
         var failed = 0;
         var errors = new List<string>();
 
@@ -310,21 +328,90 @@ public class StudentImportService
                         schoolId
                     );
 
-                    await _studentService.CreateStudentAsync(schoolId, request);
-                    imported++;
+                    var conflicts = new List<string>();
+                    if (existingAdmissionNos.Contains(admissionNo.Value))
+                    {
+                        conflicts.Add($"Admission number '{admissionNo.Value}' already exists for another student.");
+                    }
+                    else if (admissionNoRowsInFile.TryGetValue(admissionNo.Value, out var firstAdmissionRow))
+                    {
+                        conflicts.Add($"Admission number '{admissionNo.Value}' is repeated in the file (first used on row {firstAdmissionRow}).");
+                    }
+
+                    var identityKey = StudentService.IdentityKey(name, fatherName, motherName);
+                    if (identityKey is not null)
+                    {
+                        if (existingIdentities.Contains(identityKey))
+                        {
+                            conflicts.Add("Student identity already exists for another student.");
+                        }
+                        else if (identityRowsInFile.TryGetValue(identityKey, out var firstIdentityRow))
+                        {
+                            conflicts.Add($"The same student (name, father's and mother's name) is repeated in the file (first on row {firstIdentityRow}).");
+                        }
+                    }
+
+                    admissionNoRowsInFile.TryAdd(admissionNo.Value, rowNumber);
+                    if (identityKey is not null)
+                    {
+                        identityRowsInFile.TryAdd(identityKey, rowNumber);
+                    }
+
+                    if (conflicts.Count > 0)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Student already exists: {string.Join(" ", conflicts)}");
+                        continue;
+                    }
+
+                    validRows.Add((request, classRoom));
                 }
                 catch (Exception ex)
                 {
                     failed++;
                     errors.Add($"Row {rowNumber}: {ExceptionMessageMapper.ToUserMessage(ex)}");
-
-                    // Drop any entities left tracked by the failed row so they are not re-sent
-                    // (and fail again) on every subsequent row's SaveChanges.
-                    _db.ChangeTracker.Clear();
                 }
             }
         }
 
-        return new ImportResult(imported, failed, errors);
+        if (dryRun)
+        {
+            return new ImportResult(validRows.Count, failed, errors, DryRun: true);
+        }
+
+        if (failed > 0)
+        {
+            // All-or-nothing: one bad row means nothing is imported, so the file can be fixed and uploaded again.
+            errors.Add($"No students were imported because {failed} row(s) failed validation. Fix the rows above and upload the file again.");
+            return new ImportResult(0, failed, errors);
+        }
+
+        if (validRows.Count == 0)
+        {
+            return new ImportResult(0, 0, errors);
+        }
+
+        var context = await _studentService.LoadChargeContextAsync(schoolId);
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            foreach (var (request, classRoom) in validRows)
+            {
+                var student = StudentService.BuildStudent(schoolId, classRoom, request);
+                _studentService.AddStudentWithCharges(student, request, context, changedBy, "Student imported from file");
+            }
+
+            await _db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            // E.g. a student with one of these admission numbers was created concurrently (unique index).
+            await transaction.RollbackAsync();
+            _db.ChangeTracker.Clear();
+            return new ImportResult(0, validRows.Count, new[] { $"No students were imported: {ExceptionMessageMapper.ToUserMessage(ex)}" });
+        }
+
+        return new ImportResult(validRows.Count, 0, errors);
     }
 }

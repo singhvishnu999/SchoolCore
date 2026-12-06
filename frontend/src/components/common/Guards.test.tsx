@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import { Route } from 'react-router-dom'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
-import type { Role } from '@/types'
 import { ProtectedRoute, RoleGuard } from './Guards'
 
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
@@ -18,8 +17,8 @@ describe('RoleGuard', () => {
     expect(screen.queryByText('Restricted')).not.toBeInTheDocument()
   })
 
-  it.each<Role>(['Staff', 'Accountant'])('shows the Restricted panel instead of children for %s', (role) => {
-    authState.current = makeAuth(makeUser(role))
+  it('shows the Restricted panel instead of children for Staff', () => {
+    authState.current = makeAuth(makeUser('Staff'))
     renderWithProviders(<RoleGuard roles={['SuperAdmin', 'Admin']}><p>Secret</p></RoleGuard>, { route: '/users' })
     expect(screen.getByText('Restricted')).toBeInTheDocument()
     expect(screen.queryByText('Secret')).not.toBeInTheDocument()

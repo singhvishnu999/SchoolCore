@@ -12,35 +12,29 @@ public static class TransportFeeEndpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
 
-        api.MapGet("/transport-fees", async (TransportFeeService service, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await service.GetTransportFeesAsync(schoolId));
-        });
+        api.MapGet("/transport-fees", async (TransportFeeService service, ClaimsPrincipal userPrincipal)
+            => Results.Ok(await service.GetTransportFeesAsync(TenantScope.From(userPrincipal))));
 
+        // schoolId in the body: SuperAdmin picks the school; anyone else may only name their own school (else 403).
         api.MapPost("/transport-fees", async (TransportFeeCreateRequest request, TransportFeeService service, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && request.SchoolId is not null && request.SchoolId != schoolClaim)
+            if (!TenantScope.From(userPrincipal).TryNarrow(request.SchoolId, out var scope))
             {
                 return Results.Forbid();
             }
-            var effectiveSchoolId = schoolClaim ?? request.SchoolId;
-            if (string.IsNullOrWhiteSpace(effectiveSchoolId))
+
+            if (scope.SchoolId is null)
             {
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
-            return Results.Created("/api/transport-fees", await service.CreateTransportFeeAsync(effectiveSchoolId, request));
+
+            return Results.Created("/api/transport-fees", await service.CreateTransportFeeAsync(scope.SchoolId, request));
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPut("/transport-fees/{id}", async (string id, TransportFeeUpdateRequest request, TransportFeeService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var existing = await service.GetTransportFeesAsync(schoolId);
-            if (!existing.Any(f => f.Id == id)) return Results.NotFound();
-            var dto = await service.UpdateTransportFeeAsync(id, request);
+            var dto = await service.UpdateTransportFeeAsync(id, request, TenantScope.From(userPrincipal));
             return dto is not null ? Results.Ok(dto) : Results.NotFound();
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");

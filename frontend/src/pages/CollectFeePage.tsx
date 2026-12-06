@@ -6,7 +6,8 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { studentsApi, paymentsApi } from '@/api'
 import { useAuth } from '@/context/AuthContext'
-import { formatCurrency } from '@/lib/utils'
+import { useTenantKey } from '@/lib/tenant'
+import { formatCurrency, todayIST } from '@/lib/utils'
 import { LoadingBlock } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
 
@@ -24,11 +25,12 @@ export function CollectFeePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user } = useAuth()
+  const tenantKey = useTenantKey()
   const preselectedId = (location.state as { studentId?: string } | null)?.studentId
 
   const [search, setSearch] = useState('')
   const { data: students } = useQuery({
-    queryKey: ['students', { search }],
+    queryKey: ['students', { search }, tenantKey],
     queryFn: () => studentsApi.list({ search: search || undefined }),
     enabled: search.length > 0,
   })
@@ -47,17 +49,17 @@ export function CollectFeePage() {
 
   const studentId = watch('studentId')
   const { data: selectedStudent } = useQuery({
-    queryKey: ['student', studentId],
+    queryKey: ['student', studentId, tenantKey],
     queryFn: () => studentsApi.get(studentId),
     enabled: !!studentId,
   })
   const { data: feeStatus } = useQuery({
-    queryKey: ['student', studentId, 'fee-status'],
+    queryKey: ['student', studentId, 'fee-status', tenantKey],
     queryFn: () => studentsApi.feeStatus(studentId),
     enabled: !!studentId,
   })
   const { data: selectedLedger } = useQuery({
-    queryKey: ['student', studentId, 'ledger'],
+    queryKey: ['student', studentId, 'ledger', tenantKey],
     queryFn: () => studentsApi.ledger(studentId),
     enabled: !!studentId,
   })
@@ -80,9 +82,9 @@ export function CollectFeePage() {
     })
     .filter((charge) => charge.remaining > 0) ?? []
 
-  // The whole year's charges exist up front; only those due by today (UTC date, same as the backend's fee-status)
+  // The whole year's charges exist up front; only those due by today (India date, same as the backend's fee-status)
   // are "due now". Advance payments are still accepted up to the total outstanding, upcoming charges included.
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const isDueNow = (dueDate?: string) => !dueDate || !/^\d{4}-\d{2}-\d{2}/.test(dueDate) || dueDate.slice(0, 10) <= today
   const dueCharges = outstandingCharges.filter((charge) => isDueNow(charge.dueDate))
   const totalOutstanding = outstandingCharges.reduce((sum, charge) => sum + charge.remaining, 0)

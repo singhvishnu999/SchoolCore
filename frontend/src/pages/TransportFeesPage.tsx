@@ -4,6 +4,8 @@ import { useAuth } from '@/context/AuthContext'
 import { transportFeesApi, schoolsApi } from '@/api'
 import { LoadingBlock, EmptyState } from '@/components/common/States'
 import { formatCurrency } from '@/lib/utils'
+import { getErrorMessage } from '@/lib/errors'
+import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 
 export function TransportFeesPage() {
   const { user } = useAuth()
@@ -11,23 +13,31 @@ export function TransportFeesPage() {
   const [area, setArea] = useState('')
   const [monthlyFee, setMonthlyFee] = useState(0)
   const [notes, setNotes] = useState('')
-  const [schoolId, setSchoolId] = useState(user?.schoolId ?? '')
+  // Only a SuperAdmin picks a school; an Admin's routes always belong to their own school.
+  const superAdmin = isSuperAdmin(user)
+  const [schoolId, setSchoolId] = useState('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const tenantKey = useTenantKey()
 
-  const { data: transportFees, isLoading } = useQuery({ queryKey: ['transport-fees'], queryFn: transportFeesApi.list })
-  const { data: schools } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
+  const { data: transportFees, isLoading } = useQuery({ queryKey: ['transport-fees', tenantKey], queryFn: transportFeesApi.list })
+  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
 
   const createMutation = useMutation({
     mutationFn: () => transportFeesApi.create({
       area,
       monthlyFee,
       notes: notes || undefined,
-      schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined,
+      schoolId: schoolIdForRequest(user, schoolId),
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transport-fees'] })
       setArea('')
       setMonthlyFee(0)
       setNotes('')
+      setFormError(null)
+    },
+    onError: (err: unknown) => {
+      setFormError(getErrorMessage(err, 'Failed to add transport fee.'))
     },
   })
 
@@ -52,10 +62,10 @@ export function TransportFeesPage() {
             <label className="field-label">Notes</label>
             <input value={notes} onChange={(e) => setNotes(e.target.value)} className="field-input" placeholder="Optional description" />
           </div>
-          {user?.role === 'SuperAdmin' && (
+          {superAdmin && (
             <div>
               <label className="field-label">School</label>
-              <select className="field-input" value={schoolId} onChange={(e) => setSchoolId(e.target.value)}>
+              <select aria-label="School" className="field-input" value={schoolId} onChange={(e) => setSchoolId(e.target.value)}>
                 <option value="">Select school</option>
                 {schools?.map((school) => (
                   <option key={school.id} value={school.id}>{school.name}</option>
@@ -63,7 +73,8 @@ export function TransportFeesPage() {
               </select>
             </div>
           )}
-          <button type="submit" disabled={!area || monthlyFee <= 0 || createMutation.isPending || (user?.role === 'SuperAdmin' && !schoolId)} className="btn-gold">
+          {formError && <p role="alert" className="text-sm text-ledger-rust">{formError}</p>}
+          <button type="submit" disabled={!area || monthlyFee <= 0 || createMutation.isPending || (superAdmin && !schoolId)} className="btn-gold">
             {createMutation.isPending ? 'Saving…' : 'Add Transport Fee'}
           </button>
         </form>

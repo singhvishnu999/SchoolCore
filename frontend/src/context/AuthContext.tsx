@@ -9,6 +9,8 @@ interface AuthContextValue {
   loading: boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => void
+  /** Re-reads the signed-in user from /auth/me (e.g. after their school was renamed). */
+  refreshUser: () => Promise<void>
   hasRole: (...roles: Role[]) => boolean
 }
 
@@ -70,6 +72,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  async function refreshUser() {
+    try {
+      const { user: currentUser } = await auth.getCurrentUser()
+      setUser((currentUser as AuthUser) ?? null)
+    } catch {
+      // Keep the current session; a 401 is handled globally by the API client.
+    }
+  }
+
   function logout() {
     void auth.logout().catch(() => undefined)
     clearAuthStorage()
@@ -81,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, hasRole }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser, hasRole }}>
       {children}
     </AuthContext.Provider>
   )

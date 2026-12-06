@@ -2,27 +2,34 @@ import { useParams, Link } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { studentsApi, chargeRulesApi, chargeTypesApi, schoolsApi, transportFeesApi } from '@/api'
-import { LoadingBlock, EmptyState } from '@/components/common/States'
+import { LoadingBlock, EmptyState, ErrorState } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { getErrorMessage, isNotFoundError } from '@/lib/errors'
+import { useAuth } from '@/context/AuthContext'
+import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 
 export function StudentLedgerPage() {
   const { id = '' } = useParams()
+  const { user } = useAuth()
+  const superAdmin = isSuperAdmin(user)
+  const tenantKey = useTenantKey()
 
-  const { data: student, isLoading: loadingStudent } = useQuery({
-    queryKey: ['student', id],
+  // A student of another school is a 404 from the API: these stop loading and the page shows "Student not found".
+  const { data: student, isLoading: loadingStudent, isError: studentFailed, error: studentError, refetch: refetchStudent } = useQuery({
+    queryKey: ['student', id, tenantKey],
     queryFn: () => studentsApi.get(id),
   })
   const { data: feeStatus } = useQuery({
-    queryKey: ['student', id, 'fee-status'],
+    queryKey: ['student', id, 'fee-status', tenantKey],
     queryFn: () => studentsApi.feeStatus(id),
   })
   const { data: ledger, isLoading: loadingLedger } = useQuery({
-    queryKey: ['student', id, 'ledger'],
+    queryKey: ['student', id, 'ledger', tenantKey],
     queryFn: () => studentsApi.ledger(id),
   })
-  const { data: classes } = useQuery({ queryKey: ['classes'], queryFn: studentsApi.classes })
-  const { data: transportationFees } = useQuery({ queryKey: ['transport-fees'], queryFn: transportFeesApi.list })
+  const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  const { data: transportationFees } = useQuery({ queryKey: ['transport-fees', tenantKey], queryFn: transportFeesApi.list })
 
   const filteredClasses = student ? classes?.filter((c) => c.schoolId === student.schoolId) : classes
 
@@ -86,19 +93,22 @@ export function StudentLedgerPage() {
   const [chargeApiErrors, setChargeApiErrors] = useState<string[] | null>(null)
   const [ruleMonthIndex, setRuleMonthIndex] = useState(1)
   const [ruleAcademicYear, setRuleAcademicYear] = useState('')
-  const { data: chargeTypes } = useQuery({ queryKey: ['charge-types'], queryFn: chargeTypesApi.list })
-  const { data: schools } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const studentSchool = schools?.find((school) => school.id === student?.schoolId)
+  const { data: chargeTypes } = useQuery({ queryKey: ['charge-types', tenantKey], queryFn: chargeTypesApi.list })
+  // Only a SuperAdmin needs the school list (to find the student's school); others use their own school's year.
+  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
+  const schoolAcademicYear = superAdmin
+    ? schools?.find((school) => school.id === student?.schoolId)?.currentAcademicYear
+    : user?.currentAcademicYear ?? undefined
 
   useEffect(() => {
-    if (!studentSchool) return
-    setRuleAcademicYear(studentSchool.currentAcademicYear)
-  }, [studentSchool])
+    if (!schoolAcademicYear) return
+    setRuleAcademicYear(schoolAcademicYear)
+  }, [schoolAcademicYear])
 
   const addChargeMutation = useMutation({
     mutationFn: () => {
       const selected = chargeTypes?.find((t) => t.id === chargeTypeId)
-      return studentsApi.addCharge(id, { chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', date, description, remarks: chargeRemarks, amount, dueDate, academicYear: ruleAcademicYear || studentSchool?.currentAcademicYear || '' })
+      return studentsApi.addCharge(id, { chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', date, description, remarks: chargeRemarks, amount, dueDate, academicYear: ruleAcademicYear || schoolAcademicYear || '' })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['student', id, 'ledger'] })
@@ -112,25 +122,8 @@ export function StudentLedgerPage() {
       setDueDate('')
       setChargeApiErrors(null)
     },
-    onError: (err: any) => {
-      // err may be normalized by apiClient or an axios error
-      if (err?.validation) {
-        const arr: string[] = []
-        Object.values(err.validation).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-        setChargeApiErrors(arr)
-        return
-      }
-      if (err?.problem) {
-        setChargeApiErrors([err.problem.title ?? String(err.problem.detail) ?? 'Request failed'])
-        return
-      }
-      if (err?.response?.data?.errors) {
-        const arr: string[] = []
-        Object.values(err.response.data.errors).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-        setChargeApiErrors(arr)
-        return
-      }
-      setChargeApiErrors([err?.message ?? 'Request failed'])
+    onError: (err: unknown) => {
+      setChargeApiErrors([getErrorMessage(err, 'Failed to add charge.')])
     }
   })
 
@@ -168,33 +161,24 @@ export function StudentLedgerPage() {
       setEditMode(false)
       setStudentErrors(null)
     },
-    onError: (err: any) => {
-      const parse = (e: any) => {
-        if (!e) return ['Request failed']
-        if (e.validation) {
-          const arr: string[] = []
-          Object.values(e.validation).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        if (e.problem) return [e.problem.title ?? String(e.problem.detail) ?? 'Request failed']
-        if (e.response?.data?.errors) {
-          const arr: string[] = []
-          Object.values(e.response.data.errors).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        return [e.message ?? 'Request failed']
-      }
-      setStudentErrors(parse(err))
+    onError: (err: unknown) => {
+      setStudentErrors([getErrorMessage(err, 'Failed to update student.')])
     }
   })
 
+  const [ruleError, setRuleError] = useState<string | null>(null)
   const createRuleMutation = useMutation({
     mutationFn: (payload: any) => chargeRulesApi.create(payload),
+    onMutate: () => setRuleError(null),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['charge-rules'] }),
+    onError: (err: unknown) => setRuleError(`Class-wide charge rule was not created: ${getErrorMessage(err, 'request failed.')}`),
   })
 
   if (loadingStudent || loadingLedger) return <LoadingBlock />
-  if (!student) return <EmptyState title="Student not found" />
+  if (studentFailed && !isNotFoundError(studentError)) {
+    return <ErrorState title="Student unavailable" hint={getErrorMessage(studentError, 'Server is unreachable. Please try again.')} onRetry={() => refetchStudent()} />
+  }
+  if (!student) return <EmptyState title="Student not found" hint="It may have been removed, or it belongs to another school." />
 
   return (
     <div className="space-y-6">
@@ -437,6 +421,7 @@ export function StudentLedgerPage() {
                   <div className="p-4 border-b">
                     {/* Validation summary */}
                     {chargeApiErrors && <ValidationSummary errors={chargeApiErrors} />}
+                    {ruleError && <ValidationSummary errors={[ruleError]} />}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <select className="field-input" value={chargeTypeId} onChange={(e) => setChargeTypeId(e.target.value)}>
                         <option value="">Select charge type…</option>
@@ -465,7 +450,7 @@ export function StudentLedgerPage() {
                       addChargeMutation.mutate()
                       if (makeClassRule && student) {
                         const selected = chargeTypes?.find((t) => t.id === chargeTypeId)
-                        createRuleMutation.mutate({ schoolId: student.schoolId, classId: student.classId, className: student.className, chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', monthIndex: ruleMonthIndex, amount, mandatory: true, remarks: description, academicYear: ruleAcademicYear })
+                        createRuleMutation.mutate({ schoolId: schoolIdForRequest(user, student.schoolId), classId: student.classId, className: student.className, chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', monthIndex: ruleMonthIndex, amount, mandatory: true, remarks: description, academicYear: ruleAcademicYear })
                       }
                     }} className="btn-gold">{addChargeMutation.isPending ? 'Saving…' : 'Add Charge'}</button>
                   </div>

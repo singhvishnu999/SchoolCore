@@ -23,6 +23,7 @@ export interface MockAuth {
   loading: boolean
   login: ReturnType<typeof vi.fn>
   logout: ReturnType<typeof vi.fn>
+  refreshUser: ReturnType<typeof vi.fn>
   hasRole: (...roles: Role[]) => boolean
 }
 
@@ -33,6 +34,7 @@ export function makeUser(role: Role, overrides: Partial<AuthUser> = {}): AuthUse
     role,
     schoolId: role === 'SuperAdmin' ? null : 'school-1',
     schoolName: role === 'SuperAdmin' ? undefined : 'Green Valley Academy',
+    currentAcademicYear: role === 'SuperAdmin' ? null : '2026-27',
     ...overrides,
   }
 }
@@ -43,6 +45,7 @@ export function makeAuth(user: AuthUser | null, overrides: Partial<MockAuth> = {
     loading: false,
     login: vi.fn(),
     logout: vi.fn(),
+    refreshUser: vi.fn().mockResolvedValue(undefined),
     hasRole: (...roles: Role[]) => !!user && roles.includes(user.role),
     ...overrides,
   }

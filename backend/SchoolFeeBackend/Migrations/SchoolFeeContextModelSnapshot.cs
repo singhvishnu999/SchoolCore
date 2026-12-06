@@ -48,6 +48,10 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("SchoolId")
                         .HasColumnType("text");
 
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Username")
                         .IsRequired()
                         .HasColumnType("text");
@@ -300,6 +304,21 @@ namespace SchoolFeeBackend.Migrations
                     b.HasIndex("StudentChargeId");
 
                     b.ToTable("PaymentAllocations");
+                });
+
+            modelBuilder.Entity("SchoolFeeBackend.Entities.RevokedToken", b =>
+                {
+                    b.Property<string>("Jti")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Jti");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.ToTable("RevokedTokens");
                 });
 
             modelBuilder.Entity("SchoolFeeBackend.Entities.School", b =>
@@ -556,6 +575,12 @@ namespace SchoolFeeBackend.Migrations
                         .WithMany("Allocations")
                         .HasForeignKey("PaymentId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SchoolFeeBackend.Entities.StudentCharge", null)
+                        .WithMany()
+                        .HasForeignKey("StudentChargeId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

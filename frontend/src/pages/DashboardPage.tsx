@@ -4,9 +4,11 @@ import { dashboardsApi } from '@/api'
 import { StatCard } from '@/components/common/StatCard'
 import { ErrorState, LoadingBlock } from '@/components/common/States'
 import { formatCurrency, formatMonth } from '@/lib/utils'
+import { useTenantKey } from '@/lib/tenant'
 
 export function DashboardPage() {
-  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['dashboard', 'executive'], queryFn: dashboardsApi.executive })
+  const tenantKey = useTenantKey()
+  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['dashboard', 'executive', tenantKey], queryFn: dashboardsApi.executive })
 
   if (isLoading) return <LoadingBlock label="Adding up the ledger…" />
   if (isError) return <ErrorState title="Dashboard unavailable" hint={error?.message ?? 'Server is unreachable. Please refresh or try again later.'} onRetry={() => refetch()} />

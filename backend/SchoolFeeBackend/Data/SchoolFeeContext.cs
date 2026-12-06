@@ -22,6 +22,47 @@ public class SchoolFeeContext : DbContext
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<StudentDuplicateLog> StudentDuplicateLogs => Set<StudentDuplicateLog>();
+    public DbSet<RevokedToken> RevokedTokens => Set<RevokedToken>();
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        RotateSecurityStamps();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        RotateSecurityStamps();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Invalidates every outstanding token of a user whose password, role or school changed, or who was deactivated,
+    /// regardless of which code path made the change. Skipped when the caller already set a new stamp explicitly.
+    /// </summary>
+    private void RotateSecurityStamps()
+    {
+        foreach (var entry in ChangeTracker.Entries<AppUser>())
+        {
+            if (entry.State != EntityState.Modified || entry.Property(u => u.SecurityStamp).IsModified)
+            {
+                continue;
+            }
+
+            var active = entry.Property(u => u.Active);
+            var deactivated = active.IsModified && (bool)active.OriginalValue! && !entry.Entity.Active;
+            if (deactivated
+                || IsChanged(entry.Property(u => u.Password))
+                || IsChanged(entry.Property(u => u.Role))
+                || IsChanged(entry.Property(u => u.SchoolId)))
+            {
+                entry.Entity.SecurityStamp = AppUser.NewSecurityStamp();
+            }
+        }
+    }
+
+    private static bool IsChanged<T>(Microsoft.EntityFrameworkCore.ChangeTracking.PropertyEntry<AppUser, T> property)
+        => property.IsModified && !Equals(property.OriginalValue, property.CurrentValue);
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -50,6 +91,19 @@ public class SchoolFeeContext : DbContext
         builder.Entity<Payment>().HasMany(x => x.Allocations).WithOne().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Cascade);
 
         builder.Entity<AppUser>().HasIndex(x => x.Username).IsUnique();
+        builder.Entity<AppUser>().Property(x => x.SecurityStamp).IsRequired();
+
+        builder.Entity<RevokedToken>().HasKey(x => x.Jti);
+        builder.Entity<RevokedToken>().HasIndex(x => x.ExpiresAt);
+
+        // An allocation must point at a real charge, and a charge that payments were allocated to (even voided ones) can
+        // never be deleted out from under them. In the database this FK is created by idempotent SQL in migration
+        // SecurityStampRevokedTokensAndFks (skipped with a NOTICE if legacy orphan rows exist), not by AddForeignKey.
+        builder.Entity<PaymentAllocation>()
+            .HasOne<StudentCharge>()
+            .WithMany()
+            .HasForeignKey(x => x.StudentChargeId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         // Admission numbers are unique per school (StudentService validates this; the index enforces it under concurrency).
         builder.Entity<Student>().HasIndex(x => new { x.SchoolId, x.AdmissionNo }).IsUnique();

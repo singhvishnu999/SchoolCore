@@ -15,14 +15,14 @@ public class TransportFeeService
         _db = db;
     }
 
-    public Task<List<TransportFeeDto>> GetTransportFeesAsync(string? schoolId)
-        => _db.TransportFees
-            .Where(t => schoolId == null || t.SchoolId == schoolId)
+    public Task<List<TransportFeeDto>> GetTransportFeesAsync(TenantScope scope)
+        => scope.ApplySchool(_db.TransportFees, t => t.SchoolId)
             .Select(t => new TransportFeeDto(t.Id, t.SchoolId, t.Area, t.MonthlyFee, t.Notes)).ToListAsync();
 
     public async Task<TransportFeeDto> CreateTransportFeeAsync(string schoolId, TransportFeeCreateRequest request)
     {
         // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
+        request = request with { MonthlyFee = Money.Round(request.MonthlyFee) };
         if (request.MonthlyFee < 0)
         {
             throw new ValidationException("Monthly fee cannot be negative.");
@@ -41,11 +41,13 @@ public class TransportFeeService
         return new TransportFeeDto(fee.Id, fee.SchoolId, fee.Area, fee.MonthlyFee, fee.Notes);
     }
 
-    public async Task<TransportFeeDto?> UpdateTransportFeeAsync(string id, TransportFeeUpdateRequest request)
+    /// <returns>The updated transport fee, or null when it does not exist or is outside the caller's scope.</returns>
+    public async Task<TransportFeeDto?> UpdateTransportFeeAsync(string id, TransportFeeUpdateRequest request, TenantScope scope)
     {
         var fee = await _db.TransportFees.FindAsync(id);
-        if (fee is null) return null;
+        if (fee is null || !scope.CanAccess(fee.SchoolId)) return null;
 
+        request = request with { MonthlyFee = Money.Round(request.MonthlyFee) };
         if (request.MonthlyFee < 0)
         {
             throw new ValidationException("Monthly fee cannot be negative.");

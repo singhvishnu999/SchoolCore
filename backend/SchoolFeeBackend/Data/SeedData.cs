@@ -13,7 +13,7 @@ public static class SeedData
             return;
         }
 
-        var seedAcademicYear = GetAcademicYearText(DateTime.UtcNow, 4);
+        var seedAcademicYear = GetAcademicYearText(SchoolClock.System.Today, 4);
 
         var school = new School
         {
@@ -273,7 +273,7 @@ public static class SeedData
             ("vishnu.admin", "SuperAdmin", null, "Super@2026!", true),
         };
 
-        // School-scoped accounts without a school would be treated as cross-school by the services, so only create them with one.
+        // School-scoped accounts without a school can do nothing (TenantScope is fail-closed), so only create them with one.
         if (!string.IsNullOrWhiteSpace(defaultSchoolId))
         {
             defaultUsers.Add(("admin.rps", "Admin", defaultSchoolId, "Admin@2026!", true));

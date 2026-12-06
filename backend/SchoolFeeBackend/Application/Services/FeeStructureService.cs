@@ -15,23 +15,25 @@ public class FeeStructureService
         _db = db;
     }
 
-    public Task<List<FeeStructureDto>> GetFeeStructuresAsync(string? schoolId)
-        => _db.FeeStructures
-            .Where(f => schoolId == null || f.SchoolId == schoolId)
+    public Task<List<FeeStructureDto>> GetFeeStructuresAsync(TenantScope scope)
+        => scope.ApplySchool(_db.FeeStructures, f => f.SchoolId)
             .Select(f => new FeeStructureDto(f.Id, f.SchoolId, f.ClassId, f.ClassName, f.MonthlyTuitionFee, f.Notes)).ToListAsync();
 
     public Task<bool> FeeStructureExistsAsync(string schoolId, string classId)
         => _db.FeeStructures.AnyAsync(f => f.SchoolId == schoolId && f.ClassId == classId);
 
-    public async Task<FeeStructureDto> CreateFeeStructureAsync(string? schoolId, FeeStructureCreateRequest request)
+    /// <param name="scope">The caller's scope, already narrowed by any explicit schoolId (see <see cref="TenantScope.TryNarrow"/>).</param>
+    public async Task<FeeStructureDto> CreateFeeStructureAsync(TenantScope scope, FeeStructureCreateRequest request)
     {
+        var schoolId = scope.SchoolId;
         // DataAnnotations on positional record parameters are not enforced by the endpoint filter, so validate here.
+        request = request with { MonthlyTuitionFee = Money.Round(request.MonthlyTuitionFee) };
         if (request.MonthlyTuitionFee <= 0)
         {
             throw new ValidationException("Monthly tuition fee must be greater than zero.");
         }
 
-        if (string.IsNullOrWhiteSpace(schoolId) && !string.IsNullOrWhiteSpace(request.ClassId))
+        if (string.IsNullOrWhiteSpace(schoolId) && scope.IsSuperAdmin && !string.IsNullOrWhiteSpace(request.ClassId))
         {
             var classroom = await _db.ClassRooms.FindAsync(request.ClassId);
             schoolId = classroom?.SchoolId;
@@ -39,8 +41,10 @@ public class FeeStructureService
 
         if (string.IsNullOrWhiteSpace(schoolId))
         {
-            throw new ArgumentException("SchoolId is required to create a fee structure.", nameof(schoolId));
+            throw new ArgumentException("SchoolId is required to create a fee structure.", nameof(scope));
         }
+
+        await EnsureClassInSchoolAsync(request.ClassId, schoolId);
 
         if (await FeeStructureExistsAsync(schoolId, request.ClassId))
         {
@@ -61,15 +65,19 @@ public class FeeStructureService
         return new FeeStructureDto(fee.Id, fee.SchoolId, fee.ClassId, fee.ClassName, fee.MonthlyTuitionFee, fee.Notes);
     }
 
-    public async Task<FeeStructureDto?> UpdateFeeStructureAsync(string id, FeeStructureUpdateRequest request)
+    /// <returns>The updated fee structure, or null when it does not exist or is outside the caller's scope.</returns>
+    public async Task<FeeStructureDto?> UpdateFeeStructureAsync(string id, FeeStructureUpdateRequest request, TenantScope scope)
     {
         var fee = await _db.FeeStructures.FindAsync(id);
-        if (fee is null) return null;
+        if (fee is null || !scope.CanAccess(fee.SchoolId)) return null;
 
+        request = request with { MonthlyTuitionFee = Money.Round(request.MonthlyTuitionFee) };
         if (request.MonthlyTuitionFee <= 0)
         {
             throw new ValidationException("Monthly tuition fee must be greater than zero.");
         }
+
+        await EnsureClassInSchoolAsync(request.ClassId, fee.SchoolId);
 
         if (await _db.FeeStructures.AnyAsync(f => f.Id != id && f.SchoolId == fee.SchoolId && f.ClassId == request.ClassId))
         {
@@ -84,10 +92,10 @@ public class FeeStructureService
         return new FeeStructureDto(fee.Id, fee.SchoolId, fee.ClassId, fee.ClassName, fee.MonthlyTuitionFee, fee.Notes);
     }
 
-    public async Task<bool> DeleteFeeStructureAsync(string id, string? requesterSchoolId)
+    public async Task<bool> DeleteFeeStructureAsync(string id, TenantScope scope)
     {
         var fee = await _db.FeeStructures.FindAsync(id);
-        if (fee is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && fee.SchoolId != requesterSchoolId))
+        if (fee is null || !scope.CanAccess(fee.SchoolId))
         {
             return false;
         }
@@ -95,5 +103,14 @@ public class FeeStructureService
         _db.FeeStructures.Remove(fee);
         await _db.SaveChangesAsync();
         return true;
+    }
+
+    // A fee structure may only point at a class of its own school; another school's class id is rejected like an unknown one.
+    private async Task EnsureClassInSchoolAsync(string classId, string schoolId)
+    {
+        if (!await _db.ClassRooms.AnyAsync(c => c.Id == classId && c.SchoolId == schoolId))
+        {
+            throw new ValidationException("The selected class does not exist for this school.");
+        }
     }
 }

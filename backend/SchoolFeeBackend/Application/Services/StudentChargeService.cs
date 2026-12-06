@@ -9,16 +9,18 @@ namespace SchoolFeeBackend.Application.Services;
 public class StudentChargeService
 {
     private readonly SchoolFeeContext _db;
+    private readonly SchoolClock _clock;
 
-    public StudentChargeService(SchoolFeeContext db)
+    public StudentChargeService(SchoolFeeContext db, SchoolClock? clock = null)
     {
         _db = db;
+        _clock = clock ?? SchoolClock.System;
     }
 
-    public async Task<FeeStatusDto?> GetFeeStatusAsync(string studentId, string? requesterSchoolId)
+    public async Task<FeeStatusDto?> GetFeeStatusAsync(string studentId, TenantScope scope)
     {
         var student = await _db.Students.FindAsync(studentId);
-        if (student is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && student.SchoolId != requesterSchoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
         }
@@ -32,7 +34,7 @@ public class StudentChargeService
             .ToDictionaryAsync(x => x.ChargeId, x => x.Total);
 
         // Due/paid/balance cover only charges due to date; upcoming months (and advance payments on them) are excluded.
-        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, FeeBalance.Today());
+        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, _clock.TodayIso());
         var totalPaid = totalDue - balance;
 
         var academicYear = charges.FirstOrDefault()?.AcademicYear;
@@ -45,10 +47,10 @@ public class StudentChargeService
         return new FeeStatusDto(studentId, academicYear ?? string.Empty, totalDue, totalPaid, balance);
     }
 
-    public async Task<StudentLedgerDto?> GetStudentLedgerAsync(string studentId, string? requesterSchoolId)
+    public async Task<StudentLedgerDto?> GetStudentLedgerAsync(string studentId, TenantScope scope)
     {
         var student = await _db.Students.FindAsync(studentId);
-        if (student is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && student.SchoolId != requesterSchoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
         }
@@ -83,12 +85,18 @@ public class StudentChargeService
         return new StudentLedgerDto(charges, payments);
     }
 
-    public async Task<StudentCharge?> AddStudentChargeAsync(string studentId, StudentChargeCreateRequest request, string? requesterSchoolId)
+    public async Task<StudentCharge?> AddStudentChargeAsync(string studentId, StudentChargeCreateRequest request, TenantScope scope)
     {
         var student = await _db.Students.FindAsync(studentId);
-        if (student is null || (!string.IsNullOrWhiteSpace(requesterSchoolId) && student.SchoolId != requesterSchoolId))
+        if (student is null || !scope.CanAccess(student.SchoolId))
         {
             return null;
+        }
+
+        var amount = Money.Round(request.Amount);
+        if (amount <= 0)
+        {
+            throw new ValidationException("Amount must be greater than zero.");
         }
 
         var existingChargeType = await _db.ChargeTypes.FindAsync(request.ChargeTypeId);
@@ -108,7 +116,7 @@ public class StudentChargeService
             Date = request.Date,
             Description = request.Description ?? request.Remarks,
             Remarks = request.Remarks,
-            Amount = request.Amount,
+            Amount = amount,
             DueDate = NormalizeDate(request.DueDate),
             AcademicYear = academicYear ?? string.Empty,
             Status = "Active",
@@ -131,16 +139,22 @@ public class StudentChargeService
         return charge;
     }
 
-    public async Task<StudentChargeDto?> UpdateStudentChargeAsync(string studentId, string chargeId, StudentChargeUpdateRequest request, string? requesterSchoolId)
+    public async Task<StudentChargeDto?> UpdateStudentChargeAsync(string studentId, string chargeId, StudentChargeUpdateRequest request, TenantScope scope)
     {
         var charge = await _db.StudentCharges.FindAsync(chargeId);
-        if (charge is null || charge.StudentId != studentId || (!string.IsNullOrWhiteSpace(requesterSchoolId) && charge.SchoolId != requesterSchoolId))
+        if (charge is null || charge.StudentId != studentId || !scope.CanAccess(charge.SchoolId))
         {
             return null;
         }
 
+        var amount = Money.Round(request.Amount);
+        if (amount <= 0)
+        {
+            throw new ValidationException("Amount must be greater than zero.");
+        }
+
         var allocatedAmount = await GetActiveAllocatedAmountAsync(charge.Id);
-        if (request.Amount < allocatedAmount)
+        if (amount < allocatedAmount)
         {
             throw new ValidationException($"Amount cannot be lower than the {allocatedAmount} already paid against this charge.");
         }
@@ -148,7 +162,7 @@ public class StudentChargeService
         charge.Date = request.Date ?? charge.Date;
         charge.Description = request.Description ?? charge.Description;
         charge.Remarks = request.Remarks ?? charge.Remarks;
-        charge.Amount = request.Amount;
+        charge.Amount = amount;
         charge.DueDate = NormalizeDate(request.DueDate);
 
         await _db.SaveChangesAsync();
@@ -156,10 +170,10 @@ public class StudentChargeService
         return new StudentChargeDto(charge.Id, charge.SchoolId, charge.StudentId, charge.ChargeTypeId, charge.ChargeTypeName, charge.Date, charge.Description, charge.Remarks, charge.Amount, charge.DueDate, charge.AcademicYear, charge.Status);
     }
 
-    public async Task<bool> DeleteStudentChargeAsync(string studentId, string chargeId, string? requesterSchoolId)
+    public async Task<bool> DeleteStudentChargeAsync(string studentId, string chargeId, TenantScope scope)
     {
         var charge = await _db.StudentCharges.FindAsync(chargeId);
-        if (charge is null || charge.StudentId != studentId || (!string.IsNullOrWhiteSpace(requesterSchoolId) && charge.SchoolId != requesterSchoolId))
+        if (charge is null || charge.StudentId != studentId || !scope.CanAccess(charge.SchoolId))
         {
             return false;
         }
@@ -171,18 +185,22 @@ public class StudentChargeService
             throw new ValidationException("This charge has payments allocated to it. Void those payments before deleting the charge.");
         }
 
+        // Allocations of voided payments are kept as payment history (and the FK from allocations restricts deletes),
+        // so a charge that any payment was ever allocated to cannot be deleted.
+        if (await _db.PaymentAllocations.AnyAsync(a => a.StudentChargeId == charge.Id))
+        {
+            throw new ValidationException("This charge has payment history (voided payments were allocated to it) and cannot be deleted. Edit its amount instead.");
+        }
+
         _db.StudentCharges.Remove(charge);
         await _db.SaveChangesAsync();
         return true;
     }
 
-    public async Task<BulkMonthlyTuitionResponse> GenerateBulkMonthlyTuitionAsync(BulkMonthlyTuitionRequest request, string? requesterSchoolId)
+    public async Task<BulkMonthlyTuitionResponse> GenerateBulkMonthlyTuitionAsync(BulkMonthlyTuitionRequest request, TenantScope scope)
     {
-        var studentQuery = _db.Students.Where(s => s.Status == "Active");
-        if (!string.IsNullOrWhiteSpace(requesterSchoolId))
-        {
-            studentQuery = studentQuery.Where(s => s.SchoolId == requesterSchoolId);
-        }
+        // A class id of another school simply matches no student here (same result as an unknown class).
+        var studentQuery = scope.ApplySchool(_db.Students, s => s.SchoolId).Where(s => s.Status == "Active");
 
         if (!string.IsNullOrWhiteSpace(request.ClassId))
         {
@@ -190,9 +208,7 @@ public class StudentChargeService
         }
 
         var students = await studentQuery.ToListAsync();
-        var feeStructures = await _db.FeeStructures
-            .Where(f => string.IsNullOrWhiteSpace(requesterSchoolId) || f.SchoolId == requesterSchoolId)
-            .ToListAsync();
+        var feeStructures = await scope.ApplySchool(_db.FeeStructures, f => f.SchoolId).ToListAsync();
         var feeBySchoolAndClass = feeStructures
             .GroupBy(f => $"{f.SchoolId}|{f.ClassId}", StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -246,7 +262,7 @@ public class StudentChargeService
                 ChargeTypeId = "ct-tuition",
                 ChargeTypeName = "Tuition",
                 Description = $"Tuition — {dueDate:yyyy-MM}",
-                Amount = feeStructure.MonthlyTuitionFee,
+                Amount = Money.Round(feeStructure.MonthlyTuitionFee),
                 DueDate = dueDateText,
                 AcademicYear = request.AcademicYear,
                 Status = "Active",
@@ -262,11 +278,11 @@ public class StudentChargeService
         return new BulkMonthlyTuitionResponse(charges.Count, skippedMissingFeeStructure, skippedAlreadyExists);
     }
 
-    private static DateTime GetAcademicYearStartDateFromText(string academicYear, int startMonth)
+    private DateTime GetAcademicYearStartDateFromText(string academicYear, int startMonth)
     {
         if (string.IsNullOrWhiteSpace(academicYear))
         {
-            return GetAcademicYearStartDate(DateTime.UtcNow, startMonth);
+            return GetAcademicYearStartDate(_clock.Today, startMonth);
         }
 
         var parts = academicYear.Split('-', StringSplitOptions.RemoveEmptyEntries);
@@ -275,7 +291,7 @@ public class StudentChargeService
             return new DateTime(year, startMonth, 1);
         }
 
-        return GetAcademicYearStartDate(DateTime.UtcNow, startMonth);
+        return GetAcademicYearStartDate(_clock.Today, startMonth);
     }
 
     private Task<decimal> GetActiveAllocatedAmountAsync(string chargeId)

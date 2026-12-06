@@ -2,15 +2,46 @@
 // This frontend now talks exclusively to the real backend API.
 
 import { apiClient } from './client'
+import type { AppUser, AuditLogEntry, PagedResult, Student, StudentImportResult, UpdateUserInput } from '@/types'
+
+/** Accepts the paged shape, or a plain array from an older backend, and always returns a PagedResult. */
+export function toPagedResult<T>(data: PagedResult<T> | T[] | null | undefined, page = 1, pageSize = 50): PagedResult<T> {
+  if (Array.isArray(data)) return { items: data, total: data.length, page: 1, pageSize: Math.max(data.length, pageSize) }
+  if (!data) return { items: [], total: 0, page, pageSize }
+  return { items: data.items ?? [], total: data.total ?? 0, page: data.page ?? page, pageSize: data.pageSize ?? pageSize }
+}
+
+function toImportResult(data: any): StudentImportResult {
+  return {
+    importedCount: Number(data?.importedCount ?? data?.ImportedCount ?? 0),
+    failedCount: Number(data?.failedCount ?? data?.FailedCount ?? 0),
+    errors: ((data?.errors ?? data?.Errors ?? []) as unknown[]).map(String),
+    dryRun: data?.dryRun ?? data?.DryRun,
+  }
+}
+
+export interface StudentListParams {
+  classId?: string
+  status?: string
+  search?: string
+  /** Only honoured by the backend for SuperAdmin. */
+  schoolId?: string
+}
 
 export const auth = {
   login: (username: string, password: string) => apiClient.post('/auth/login', { username, password }).then((r) => r.data),
   getCurrentUser: () => apiClient.get('/auth/me').then((r) => r.data),
   logout: () => apiClient.post('/auth/logout').then((r) => r.data),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiClient.post('/auth/change-password', { currentPassword, newPassword }).then((r) => r.data),
 }
 
 export const studentsApi = {
-  list: (params: { classId?: string; status?: string; search?: string; schoolId?: string } = {}) => apiClient.get('/students', { params }).then((r) => r.data),
+  /** Unpaged: GET /students without `page` returns a plain array. */
+  list: (params: StudentListParams = {}) => apiClient.get('/students', { params }).then((r) => r.data),
+  /** Paged: GET /students with `page` returns { items, total, page, pageSize }. */
+  listPaged: (params: StudentListParams & { page: number; pageSize: number }): Promise<PagedResult<Student>> =>
+    apiClient.get('/students', { params }).then((r) => toPagedResult<Student>(r.data, params.page, params.pageSize)),
   get: (id: string) => apiClient.get(`/students/${id}`).then((r) => r.data),
   feeStatus: (id: string) => apiClient.get(`/students/${id}/fee-status`).then((r) => r.data),
   ledger: (id: string) => apiClient.get(`/students/${id}/ledger`).then((r) => r.data),
@@ -44,10 +75,12 @@ export const studentsApi = {
     status: string
     schoolId?: string
   }) => apiClient.post('/students', input).then((r) => r.data),
-  import: (file: File, schoolId?: string) => {
+  /** With dryRun the file is validated and nothing is saved; without it the import is all-or-nothing. */
+  import: (file: File, schoolId?: string, options: { dryRun?: boolean } = {}): Promise<StudentImportResult> => {
     const fd = new FormData()
     fd.append('file', file)
-    return apiClient.post('/students/import', fd, { params: { schoolId } }).then((r) => r.data)
+    const params = { schoolId, ...(options.dryRun ? { dryRun: true } : {}) }
+    return apiClient.post('/students/import', fd, { params }).then((r) => toImportResult(r.data))
   },
   delete: (id: string) => apiClient.delete(`/students/${id}`).then((r) => r.data),
   update: (id: string, input: {
@@ -149,15 +182,18 @@ export const feeStructuresApi = {
 }
 
 export const auditLogApi = {
-  list: () => apiClient.get('/audit-log').then((r) => r.data),
+  list: (params: { page: number; pageSize: number; table?: string; recordId?: string }): Promise<PagedResult<AuditLogEntry>> =>
+    apiClient.get('/audit-log', { params }).then((r) => toPagedResult<AuditLogEntry>(r.data, params.page, params.pageSize)),
 }
 
 export const usersApi = {
   list: () => apiClient.get('/users').then((r) => r.data),
   create: (input: { username: string; role: string; schoolId: string | null; password?: string; remarks?: string }) => apiClient.post('/users', input).then((r) => r.data),
+  /** SuperAdmin may change role/school/remarks; Admin only remarks of own-school Staff. */
+  update: (id: string, input: UpdateUserInput): Promise<AppUser> => apiClient.put(`/users/${id}`, input).then((r) => r.data),
   setActive: (id: string, active: boolean) => apiClient.post(`/users/${id}/active`, { active }).then((r) => r.data),
   delete: (id: string) => apiClient.delete(`/users/${id}`).then((r) => r.data),
-
+  resetPassword: (id: string, newPassword: string) => apiClient.post(`/users/${id}/reset-password`, { newPassword }).then((r) => r.data),
 }
 
 export const schoolsApi = {

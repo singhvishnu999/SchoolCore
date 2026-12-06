@@ -15,14 +15,16 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { to: '/', label: 'Dashboard', roles: ['SuperAdmin', 'Admin', 'Staff', 'Accountant'] },
-  { to: '/students', label: 'Students', roles: ['SuperAdmin', 'Admin', 'Staff', 'Accountant'] },
+  { to: '/', label: 'Dashboard', roles: ['SuperAdmin', 'Admin', 'Staff'] },
+  { to: '/students', label: 'Students', roles: ['SuperAdmin', 'Admin', 'Staff'] },
   { to: '/transport-fees', label: 'Transport Fees', roles: ['SuperAdmin', 'Admin'] },
   { to: '/fee-structures', label: 'Fee Structures', roles: ['SuperAdmin', 'Admin'] },
   { to: '/collect-fee', label: 'Collect Fee', roles: ['SuperAdmin', 'Admin', 'Staff'] },
-  { to: '/defaulters', label: 'Defaulters', roles: ['SuperAdmin', 'Admin', 'Staff', 'Accountant'] },
+  { to: '/defaulters', label: 'Defaulters', roles: ['SuperAdmin', 'Admin', 'Staff'] },
   { to: '/concessions', label: 'Concessions', roles: ['SuperAdmin', 'Admin'] },
+  // Same screen: SuperAdmin configures every school, an Admin only sees and edits their own.
   { to: '/schools', label: 'School Config', roles: ['SuperAdmin'] },
+  { to: '/schools', label: 'My School', roles: ['Admin'] },
   { to: '/extra-charges', label: 'Extra Charges', roles: ['SuperAdmin', 'Admin'] },
   { to: '/charge-rules', label: 'Charge Rules', roles: ['SuperAdmin', 'Admin'] },
   { to: '/audit-log', label: 'Audit Log', roles: ['SuperAdmin', 'Admin'] },
@@ -32,6 +34,7 @@ const navItems: NavItem[] = [
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const { user } = useAuth()
   const brandName = user?.role === 'SuperAdmin' ? 'SCHOOL CORE' : user?.schoolName?.trim() || 'SCHOOL CORE'
+  const academicYear = user?.currentAcademicYear?.trim()
 
   return (
     <aside className={cx(
@@ -47,7 +50,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           .filter((item) => !user || item.roles.includes(user.role))
           .map((item) => (
             <NavLink
-              key={item.to}
+              key={`${item.to}:${item.label}`}
               to={item.to}
               end={item.to === '/'}
               onClick={onClose}
@@ -62,9 +65,11 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
             </NavLink>
           ))}
       </nav>
-      <div className="px-6 py-4 border-t border-white/10 text-xs text-ledger-paper/50">
-        Academic Year 2026–27
-      </div>
+      {academicYear ? (
+        <div className="px-6 py-4 border-t border-white/10 text-xs text-ledger-paper/50">
+          Academic Year {academicYear}
+        </div>
+      ) : null}
     </aside>
   )
 }

@@ -12,17 +12,18 @@ public static class StudentChargeEndpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
 
+        // Every route below addresses a student (and charge) by id: one of another school answers 404 like an unknown id.
         api.MapGet("/students/{id}/fee-status", async (string id, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var status = await service.GetFeeStatusAsync(id, schoolId);
+            var scope = TenantScope.From(userPrincipal);
+            var status = await service.GetFeeStatusAsync(id, scope);
             return status is not null ? Results.Ok(status) : Results.NotFound();
         });
 
         api.MapGet("/students/{id}/ledger", async (string id, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var ledger = await service.GetStudentLedgerAsync(id, schoolId);
+            var scope = TenantScope.From(userPrincipal);
+            var ledger = await service.GetStudentLedgerAsync(id, scope);
             return ledger is not null ? Results.Ok(ledger) : Results.NotFound();
         });
 
@@ -36,7 +37,7 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            if (request.Amount <= 0)
+            if (Money.Round(request.Amount) <= 0)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
@@ -52,14 +53,14 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var charge = await service.AddStudentChargeAsync(id, request, schoolId);
+            var scope = TenantScope.From(userPrincipal);
+            var charge = await service.AddStudentChargeAsync(id, request, scope);
             return charge is not null ? Results.Created($"/api/students/{id}/charges/{charge.Id}", charge) : Results.NotFound();
         });
 
         api.MapPut("/students/{id}/charges/{chargeId}", async (string id, string chargeId, StudentChargeUpdateRequest request, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
-            if (request.Amount <= 0)
+            if (Money.Round(request.Amount) <= 0)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
@@ -75,16 +76,16 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var updated = await service.UpdateStudentChargeAsync(id, chargeId, request, schoolId);
+            var scope = TenantScope.From(userPrincipal);
+            var updated = await service.UpdateStudentChargeAsync(id, chargeId, request, scope);
             return updated is not null ? Results.Ok(updated) : Results.NotFound();
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapDelete("/students/{id}/charges/{chargeId}", async (string id, string chargeId, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var deleted = await service.DeleteStudentChargeAsync(id, chargeId, schoolId);
+            var scope = TenantScope.From(userPrincipal);
+            var deleted = await service.DeleteStudentChargeAsync(id, chargeId, scope);
             return deleted ? Results.NoContent() : Results.NotFound();
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
@@ -107,14 +108,13 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && request.SchoolId is not null && request.SchoolId != schoolClaim)
+            // schoolId: SuperAdmin picks one school (blank = every school); anyone else only their own school (else 403).
+            if (!TenantScope.From(userPrincipal).TryNarrow(request.SchoolId, out var scope))
             {
                 return Results.Forbid();
             }
-            var effectiveSchoolId = schoolClaim ?? request.SchoolId;
-            var result = await service.GenerateBulkMonthlyTuitionAsync(request, effectiveSchoolId);
+
+            var result = await service.GenerateBulkMonthlyTuitionAsync(request, scope);
             return Results.Ok(result);
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");

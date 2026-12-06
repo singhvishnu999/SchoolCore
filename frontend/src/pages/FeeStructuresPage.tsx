@@ -4,6 +4,8 @@ import { useAuth } from '@/context/AuthContext'
 import { studentsApi, feeStructuresApi, schoolsApi } from '@/api'
 import { LoadingBlock, EmptyState } from '@/components/common/States'
 import { formatCurrency } from '@/lib/utils'
+import { getErrorMessage } from '@/lib/errors'
+import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 
 export function FeeStructuresPage() {
   const { user } = useAuth()
@@ -13,18 +15,21 @@ export function FeeStructuresPage() {
   const [notes, setNotes] = useState('')
   const [bulkClassId, setBulkClassId] = useState('')
   const [bulkMonthIndex, setBulkMonthIndex] = useState(1)
-  const [bulkAcademicYear, setBulkAcademicYear] = useState('')
+  // Only a SuperAdmin picks a school; an Admin always works on their own school.
+  const superAdmin = isSuperAdmin(user)
+  const [bulkAcademicYear, setBulkAcademicYear] = useState(superAdmin ? '' : user?.currentAcademicYear ?? '')
   const [bulkResult, setBulkResult] = useState<string | null>(null)
-  const [schoolId, setSchoolId] = useState(user?.schoolId ?? '')
+  const [schoolId, setSchoolId] = useState('')
   const [editingFeeId, setEditingFeeId] = useState<string | null>(null)
   const [formErrors, setFormErrors] = useState<string[] | null>(null)
 
-  const { data: classes } = useQuery({ queryKey: ['classes'], queryFn: studentsApi.classes })
-  const { data: feeStructures, isLoading } = useQuery({ queryKey: ['fee-structures'], queryFn: feeStructuresApi.list })
-  const { data: schools } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const selectedSchool = schools?.find((school) => school.id === schoolId)
-  const filteredClasses = user?.role === 'SuperAdmin' ? classes?.filter((c) => !schoolId || c.schoolId === schoolId) : classes?.filter((c) => c.schoolId === user?.schoolId)
-  const visibleFeeStructures = user?.role === 'SuperAdmin'
+  const tenantKey = useTenantKey()
+  const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  const { data: feeStructures, isLoading } = useQuery({ queryKey: ['fee-structures', tenantKey], queryFn: feeStructuresApi.list })
+  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
+  const selectedSchool = superAdmin ? schools?.find((school) => school.id === schoolId) : undefined
+  const filteredClasses = superAdmin ? classes?.filter((c) => !schoolId || c.schoolId === schoolId) : classes?.filter((c) => c.schoolId === user?.schoolId)
+  const visibleFeeStructures = superAdmin
     ? schoolId
       ? feeStructures?.filter((f) => f.schoolId === schoolId)
       : feeStructures
@@ -50,7 +55,7 @@ export function FeeStructuresPage() {
         className: selected?.name ?? '',
         monthlyTuitionFee,
         notes: notes || undefined,
-        schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined,
+        schoolId: schoolIdForRequest(user, schoolId),
       })
     },
     onSuccess: () => {
@@ -60,18 +65,8 @@ export function FeeStructuresPage() {
       setNotes('')
       setFormErrors(null)
     },
-    onError: (err: any) => {
-      const parse = (e: any) => {
-        if (!e) return ['Request failed']
-        if (e.response?.data?.errors) {
-          const arr: string[] = []
-          Object.values(e.response.data.errors).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        if (e?.message) return [e.message]
-        return ['Request failed']
-      }
-      setFormErrors(parse(err))
+    onError: (err: unknown) => {
+      setFormErrors([getErrorMessage(err, 'Failed to save fee structure.')])
     }
   })
 
@@ -93,18 +88,8 @@ export function FeeStructuresPage() {
       setNotes('')
       setFormErrors(null)
     },
-    onError: (err: any) => {
-      const parse = (e: any) => {
-        if (!e) return ['Request failed']
-        if (e.response?.data?.errors) {
-          const arr: string[] = []
-          Object.values(e.response.data.errors).forEach((v: any) => { if (Array.isArray(v)) arr.push(...v.map(String)) })
-          return arr
-        }
-        if (e?.message) return [e.message]
-        return ['Request failed']
-      }
-      setFormErrors(parse(err))
+    onError: (err: unknown) => {
+      setFormErrors([getErrorMessage(err, 'Failed to save fee structure.')])
     }
   })
 
@@ -119,21 +104,21 @@ export function FeeStructuresPage() {
         setNotes('')
       }
     },
-    onError: () => {
-      setFormErrors(['Failed to delete fee structure.'])
+    onError: (err: unknown) => {
+      setFormErrors([getErrorMessage(err, 'Failed to delete fee structure.')])
     }
   })
 
   const bulkMutation = useMutation({
-    mutationFn: () => studentsApi.bulkMonthlyTuition({ classId: bulkClassId || undefined, academicYear: bulkAcademicYear, monthIndex: bulkMonthIndex, schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined }),
+    mutationFn: () => studentsApi.bulkMonthlyTuition({ classId: bulkClassId || undefined, academicYear: bulkAcademicYear, monthIndex: bulkMonthIndex, schoolId: schoolIdForRequest(user, schoolId) }),
     onSuccess: (result: any) => {
       setBulkResult(`Created ${result.createdCount} tuition charges. Skipped ${result.skippedAlreadyExists} existing charges, ${result.skippedNoFeeStructure} without fee structure.`)
       // Keys are ['student', id, ...]; ['student', 'fee-status'] matched nothing.
       queryClient.invalidateQueries({ queryKey: ['student'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
-    onError: () => {
-      setBulkResult('Failed to apply bulk tuition fees.')
+    onError: (err: unknown) => {
+      setBulkResult(getErrorMessage(err, 'Failed to apply bulk tuition fees.'))
     },
   })
 
@@ -147,10 +132,10 @@ export function FeeStructuresPage() {
       <div className="card p-5 grid grid-cols-1 lg:grid-cols-[420px_1fr] gap-6">
         <div className="space-y-6">
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); editingFeeId ? updateMutation.mutate() : createMutation.mutate() }}>
-            {user?.role === 'SuperAdmin' && (
+            {superAdmin && (
               <div>
                 <label className="field-label">School</label>
-                <select className="field-input" value={schoolId} onChange={(e) => handleSchoolChange(e.target.value)}>
+                <select aria-label="School" className="field-input" value={schoolId} onChange={(e) => handleSchoolChange(e.target.value)}>
                   <option value="">All schools</option>
                   {schools?.map((school) => (
                     <option key={school.id} value={school.id}>{school.name}</option>
@@ -175,7 +160,7 @@ export function FeeStructuresPage() {
               <label className="field-label">Notes</label>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className="field-input" placeholder="Optional description" />
             </div>
-            {formErrors && <div className="text-sm text-ledger-rust space-y-1">
+            {formErrors && <div role="alert" className="text-sm text-ledger-rust space-y-1">
               {formErrors.map((error) => <p key={error}>{error}</p>)}
             </div>}
             <div className="flex flex-wrap gap-3">
@@ -200,10 +185,10 @@ export function FeeStructuresPage() {
             <p className="font-display text-base font-semibold text-ledger-ink">Apply Monthly Tuition</p>
             <p className="text-sm text-ledger-muted mt-2">Generate tuition charges for one month across all active students or a single class.</p>
             <div className="grid grid-cols-1 gap-4 mt-4">
-              {user?.role === 'SuperAdmin' && (
+              {superAdmin && (
                 <div>
                   <label className="field-label">School (optional)</label>
-                  <select className="field-input" value={schoolId} onChange={(e) => handleSchoolChange(e.target.value)}>
+                  <select aria-label="Bulk school" className="field-input" value={schoolId} onChange={(e) => handleSchoolChange(e.target.value)}>
                     <option value="">All schools</option>
                     {schools?.map((school) => (
                       <option key={school.id} value={school.id}>{school.name}</option>
@@ -245,7 +230,7 @@ export function FeeStructuresPage() {
             <table className="w-full table-ledger">
               <thead>
                 <tr>
-                  {user?.role === 'SuperAdmin' ? <th>School</th> : null}
+                  {superAdmin ? <th>School</th> : null}
                   <th>Class</th>
                   <th className="text-right">Monthly Fee</th>
                   <th>Notes</th>
@@ -255,7 +240,7 @@ export function FeeStructuresPage() {
               <tbody>
                 {visibleFeeStructures.map((fee) => (
                   <tr key={fee.id}>
-                    {user?.role === 'SuperAdmin' ? <td>{schools?.find((s) => s.id === fee.schoolId)?.name ?? fee.schoolId}</td> : null}
+                    {superAdmin ? <td>{schools?.find((s) => s.id === fee.schoolId)?.name ?? fee.schoolId}</td> : null}
                     <td>{fee.className}</td>
                     <td className="text-right font-mono">{formatCurrency(fee.monthlyTuitionFee)}</td>
                     <td className="text-ledger-muted">{fee.notes ?? '—'}</td>
