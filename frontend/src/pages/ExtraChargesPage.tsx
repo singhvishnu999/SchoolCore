@@ -2,12 +2,21 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { RoleGuard } from '@/components/common/Guards'
+import { useConfirm } from '@/components/common/ConfirmDialog'
 import { LoadingBlock } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
-
+import { useAuth } from '@/context/AuthContext'
+import { getErrorMessage } from '@/lib/errors'
+import { todayIST } from '@/lib/utils'
+import { isSuperAdmin, useTenantKey } from '@/lib/tenant'
 
 export function ExtraChargesPage() {
+  const { user, hasRole } = useAuth()
+  // Staff can't use this screen: don't fire any requests for them (the RoleGuard below shows "Restricted").
+  const canManage = hasRole('SuperAdmin', 'Admin')
+  const tenantKey = useTenantKey()
   const queryClient = useQueryClient()
+  const confirm = useConfirm()
   const [studentId, setStudentId] = useState('')
   const [chargeTypeId, setChargeTypeId] = useState('')
   const [amount, setAmount] = useState(0)
@@ -23,10 +32,12 @@ export function ExtraChargesPage() {
   const [editRemarks, setEditRemarks] = useState('')
   const [errors, setErrors] = useState<string[] | null>(null)
 
-  const { data: students, isLoading: studentsLoading } = useQuery({ queryKey: ['students'], queryFn: () => studentsApi.list({ classId: undefined }), enabled: true })
-  const { data: chargeTypes, isLoading: chargeTypesLoading } = useQuery({ queryKey: ['charge-types'], queryFn: chargeTypesApi.list })
-  const { data: schools, isLoading: schoolsLoading } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const { data: ledger, isLoading: ledgerLoading } = useQuery({ queryKey: ['student', studentId, 'ledger'], queryFn: () => studentsApi.ledger(studentId), enabled: !!studentId })
+  const { data: students, isLoading: studentsLoading } = useQuery({ queryKey: ['students', 'all', tenantKey], queryFn: () => studentsApi.list(), enabled: canManage })
+  const { data: chargeTypes, isLoading: chargeTypesLoading } = useQuery({ queryKey: ['charge-types', tenantKey], queryFn: chargeTypesApi.list, enabled: canManage })
+  // Only a SuperAdmin needs the school list (to find the student's school); an Admin uses their own school's year.
+  const superAdmin = isSuperAdmin(user)
+  const { data: schools, isLoading: schoolsLoading } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: canManage && superAdmin })
+  const { data: ledger, isLoading: ledgerLoading } = useQuery({ queryKey: ['student', studentId, 'ledger', tenantKey], queryFn: () => studentsApi.ledger(studentId), enabled: canManage && !!studentId })
 
   const selectedStudent = students?.find((s: { id: string }) => s.id === studentId)
   const selectedChargeType = chargeTypes?.find((type: { id: string }) => type.id === chargeTypeId)
@@ -44,19 +55,20 @@ export function ExtraChargesPage() {
     }
   }, [studentId])
 
+  const studentAcademicYear = superAdmin
+    ? schools?.find((item: any) => item.id === selectedStudent?.schoolId)?.currentAcademicYear
+    : user?.currentAcademicYear ?? undefined
+
   useEffect(() => {
-    if (!studentId || !selectedStudent || !schools) return
-    const school = schools.find((item: any) => item.id === selectedStudent.schoolId)
-    if (school?.currentAcademicYear) {
-      setAcademicYear(school.currentAcademicYear)
-    }
-  }, [studentId, selectedStudent, schools])
+    if (!studentId || !selectedStudent || !studentAcademicYear) return
+    setAcademicYear(studentAcademicYear)
+  }, [studentId, selectedStudent, studentAcademicYear])
 
   const addChargeMutation = useMutation({
     mutationFn: () => studentsApi.addCharge(studentId, {
       chargeTypeId,
       chargeTypeName: selectedChargeType?.name ?? chargeTypeId,
-      date: new Date().toISOString().split('T')[0],
+      date: todayIST(),
       description: description || undefined,
       remarks: remarks || undefined,
       amount,
@@ -70,21 +82,20 @@ export function ExtraChargesPage() {
       setRemarks('')
       setAmount(0)
       setDueDate('')
-      const defaultAcademicYear = schools?.find((item: any) => item.id === selectedStudent?.schoolId)?.currentAcademicYear ?? ''
-      setAcademicYear(defaultAcademicYear)
+      setAcademicYear(studentAcademicYear ?? '')
       queryClient.invalidateQueries({ queryKey: ['students'] })
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (err: any) => {
       setMessage(null)
-      setErrors([err?.message ?? 'Failed to add extra charge.'])
+      setErrors([getErrorMessage(err, 'Failed to add extra charge.')])
     },
   })
 
   const updateChargeMutation = useMutation({
     mutationFn: () => studentsApi.updateCharge(studentId, editChargeId!, {
       description: editDescription || undefined,
-      date: editDate || undefined,
       remarks: editRemarks || undefined,
       amount: editAmount,
       dueDate: editDate,
@@ -97,11 +108,12 @@ export function ExtraChargesPage() {
       setEditDate('')
       setEditDescription('')
       setEditRemarks('')
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (err: any) => {
       setMessage(null)
-      setErrors([err?.message ?? 'Failed to update charge.'])
+      setErrors([getErrorMessage(err, 'Failed to update charge.')])
     },
   })
 
@@ -109,17 +121,17 @@ export function ExtraChargesPage() {
     mutationFn: (chargeId: string) => studentsApi.deleteCharge(studentId, chargeId),
     onSuccess: () => {
       setMessage('Charge deleted successfully.')
-      queryClient.invalidateQueries({ queryKey: ['student', studentId, 'ledger'] })
+      queryClient.invalidateQueries({ queryKey: ['student', studentId] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
-    onError: () => {
+    onError: (err: unknown) => {
       setMessage(null)
-      setErrors(['Failed to delete charge.'])
+      setErrors([getErrorMessage(err, 'Failed to delete charge.')])
     },
   })
 
-  if (studentsLoading || chargeTypesLoading || ledgerLoading || schoolsLoading) return <LoadingBlock />
-
-  const activeCharges = ledger?.charges ?? []
+  if (!canManage) return <RoleGuard roles={['SuperAdmin', 'Admin']}>{null}</RoleGuard>
+  if (studentsLoading || chargeTypesLoading || ledgerLoading || (superAdmin && schoolsLoading)) return <LoadingBlock />
 
   return (
     <RoleGuard roles={['SuperAdmin', 'Admin']}>
@@ -176,7 +188,7 @@ export function ExtraChargesPage() {
 
           <div className="flex flex-wrap gap-3">
             <button
-              disabled={!studentId || (!editChargeId && (!chargeTypeId || amount <= 0 || !dueDate)) || (editChargeId ? updateChargeMutation.isPending : addChargeMutation.isPending)}
+              disabled={!studentId || (editChargeId ? (editAmount <= 0 || !editDate) : (!chargeTypeId || amount <= 0 || !dueDate)) || (editChargeId ? updateChargeMutation.isPending : addChargeMutation.isPending)}
               onClick={() => editChargeId ? updateChargeMutation.mutate() : addChargeMutation.mutate()}
               className="btn-gold"
             >
@@ -226,7 +238,11 @@ export function ExtraChargesPage() {
                       }}>
                         Edit
                       </button>
-                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={() => deleteChargeMutation.mutate(charge.id)}>
+                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={async () => {
+                        if (await confirm('Delete this charge from the student ledger? This cannot be undone.')) {
+                          deleteChargeMutation.mutate(charge.id)
+                        }
+                      }}>
                         Delete
                       </button>
                     </td>

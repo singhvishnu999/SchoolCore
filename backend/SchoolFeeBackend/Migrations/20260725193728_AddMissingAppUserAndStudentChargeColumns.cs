@@ -13,12 +13,12 @@ namespace SchoolFeeBackend.Migrations
             migrationBuilder.Sql(@"CREATE TABLE IF NOT EXISTS ""AppUsers"" (
                 ""Id"" text PRIMARY KEY,
                 ""SchoolId"" text,
-                ""Password"" text,
+                ""password"" text,
                 ""Username"" text NOT NULL,
                 ""Role"" text NOT NULL,
                 ""Active"" boolean NOT NULL,
                 ""LastLogin"" text,
-                ""Remarks"" text
+                ""remarks"" text
             );");
 
             migrationBuilder.Sql(@"CREATE TABLE IF NOT EXISTS ""AuditLogEntries"" (
@@ -114,8 +114,8 @@ namespace SchoolFeeBackend.Migrations
                 ""description"" text,
                 ""remarks"" text,
                 ""Amount"" numeric NOT NULL,
-                ""dueDate"" text NOT NULL,
-                ""academicYear"" text NOT NULL,
+                ""duedate"" text NOT NULL,
+                ""academicyear"" text NOT NULL,
                 ""status"" text NOT NULL
             );");
 

@@ -1,7 +1,12 @@
 using System.Text;
 using System.ComponentModel.DataAnnotations;
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -22,14 +27,52 @@ builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+// Browser origins allowed to call the API with the auth cookie. Development defaults to the Vite dev server
+// (appsettings.Development.json); production must configure Cors:AllowedOrigins (e.g. Cors__AllowedOrigins__0).
+var corsOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>())
+    .Where(origin => !string.IsNullOrWhiteSpace(origin))
+    .Select(origin => origin.Trim().TrimEnd('/'))
+    .ToArray();
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy => policy
-        .WithOrigins("http://localhost:5173")
+        .WithOrigins(corsOrigins)
         .AllowAnyHeader()
         .AllowAnyMethod()
         .AllowCredentials());
 });
+
+// Behind a reverse proxy (nginx, IIS ARR, a load balancer) the TCP peer is the proxy, so the client IP used for login
+// throttling must come from X-Forwarded-For. That header is client-controlled, so it is only honoured when explicitly
+// enabled (ReverseProxy:Enabled=true), and then only from the configured proxies.
+var reverseProxyEnabled = builder.Configuration.GetValue<bool>("ReverseProxy:Enabled");
+var trustAnyProxy = false;
+if (reverseProxyEnabled)
+{
+    var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? Array.Empty<string>();
+    var knownNetworks = builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? Array.Empty<string>();
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownProxies.Clear();
+        options.KnownNetworks.Clear();
+        foreach (var proxy in knownProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            options.KnownProxies.Add(IPAddress.Parse(proxy.Trim()));
+        }
+
+        foreach (var network in knownNetworks.Where(n => !string.IsNullOrWhiteSpace(n)))
+        {
+            var parts = network.Trim().Split('/');
+            options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(IPAddress.Parse(parts[0]), parts.Length > 1 ? int.Parse(parts[1]) : 32));
+        }
+
+        // No proxies configured: trust the forwarded headers from ANY peer. This is only safe when the app is reachable
+        // exclusively through the proxy (e.g. bound to localhost or a private network); a warning is logged at startup.
+    });
+    trustAnyProxy = knownProxies.All(string.IsNullOrWhiteSpace) && knownNetworks.All(string.IsNullOrWhiteSpace);
+}
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -47,6 +90,18 @@ var jwtKey = jwtSection["Key"];
 if (string.IsNullOrWhiteSpace(jwtKey))
 {
     throw new InvalidOperationException("A JWT signing key is required.");
+}
+
+// HS256 requires a key of at least 256 bits.
+if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
+{
+    throw new InvalidOperationException("The JWT signing key must be at least 32 bytes long.");
+}
+
+// The development key is committed to source control; never accept it outside Development.
+if (!builder.Environment.IsDevelopment() && jwtKey == "SchoolFeeBackendSuperSecretKey123!")
+{
+    throw new InvalidOperationException("The development JWT signing key must not be used outside Development. Configure Jwt:Key (e.g. via the Jwt__Key environment variable).");
 }
 
 var jwtSettings = new JwtSettings
@@ -74,6 +129,41 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             }
 
             return Task.CompletedTask;
+        },
+        // Reject tokens for accounts that were deleted or deactivated, whose role/school changed, whose security stamp was
+        // rotated (password change/reset, deactivation) after the token was issued, and tokens revoked by logout.
+        // One round trip per request: the user row plus an EXISTS probe on RevokedTokens' primary key.
+        OnTokenValidated = async context =>
+        {
+            var principal = context.Principal;
+            var userId = principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            var jti = principal?.FindFirstValue(JwtRegisteredClaimNames.Jti);
+            var stamp = principal?.FindFirstValue(AuthService.SecurityStampClaim);
+            if (principal is null || string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(jti) || string.IsNullOrWhiteSpace(stamp))
+            {
+                // Includes tokens issued before security stamps/jti existed: those users simply sign in again.
+                context.Fail("The token does not identify a user session.");
+                return;
+            }
+
+            var db = context.HttpContext.RequestServices.GetRequiredService<SchoolFeeContext>();
+            var account = await db.AppUsers
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.Active, u.Role, u.SchoolId, u.SecurityStamp, Revoked = db.RevokedTokens.Any(r => r.Jti == jti) })
+                .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+
+            var tokenSchoolId = principal.FindFirstValue("schoolId");
+            var accountSchoolId = string.IsNullOrWhiteSpace(account?.SchoolId) ? null : account!.SchoolId;
+            if (account is null
+                || !account.Active
+                || account.Revoked
+                || account.SecurityStamp != stamp
+                || account.Role != principal.FindFirstValue(ClaimTypes.Role)
+                || accountSchoolId != (string.IsNullOrWhiteSpace(tokenSchoolId) ? null : tokenSchoolId))
+            {
+                context.Fail("The account for this token is no longer valid.");
+            }
         }
     };
     options.TokenValidationParameters = new TokenValidationParameters
@@ -91,6 +181,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 
 builder.Services.AddAuthorization(options =>
 {
+    // Tenant isolation lives in TenantScope (fail-closed: a non-SuperAdmin without a school sees nothing). As defence in
+    // depth, every non-SuperAdmin caller must also carry a school claim to reach any endpoint at all.
+    options.DefaultPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context =>
+            context.User.IsInRole("SuperAdmin")
+            || !string.IsNullOrWhiteSpace(context.User.FindFirst("schoolId")?.Value))
+        .Build();
+
     options.AddPolicy("RequireAdminOrSuperAdmin", policy =>
         policy.RequireAuthenticatedUser().RequireRole("Admin", "SuperAdmin"));
 
@@ -116,6 +215,22 @@ builder.Services.AddScoped<StudentImportService>();
 
 var app = builder.Build();
 
+if (reverseProxyEnabled)
+{
+    if (trustAnyProxy)
+    {
+        app.Logger.LogWarning("ReverseProxy:Enabled is true but no ReverseProxy:KnownProxies/KnownNetworks are configured: X-Forwarded-For is trusted from any peer. Make sure the API is only reachable through the proxy.");
+    }
+
+    // Must run first so every later component (HTTPS redirection, login throttling) sees the real client address.
+    app.UseForwardedHeaders();
+}
+
+if (corsOrigins.Length == 0 && !app.Environment.IsDevelopment())
+{
+    app.Logger.LogWarning("Cors:AllowedOrigins is empty: browsers on other origins (e.g. the web frontend) cannot call this API. Configure Cors__AllowedOrigins__0.");
+}
+
 app.UseExceptionHandler(errorApp =>
 {
     errorApp.Run(async context =>
@@ -128,6 +243,18 @@ app.UseExceptionHandler(errorApp =>
             await context.Response.WriteAsJsonAsync(new
             {
                 errors = new { general = new[] { ExceptionMessageMapper.ToUserMessage(validationException) } }
+            });
+            return;
+        }
+
+        // Malformed/missing request bodies (thrown by minimal APIs in Development, and by e.g. oversized form reads) are
+        // client errors: keep their 4xx status instead of reporting a 500.
+        if (exception is BadHttpRequestException badRequestException)
+        {
+            context.Response.StatusCode = badRequestException.StatusCode;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                errors = new { general = new[] { "The request is missing required data or is malformed." } }
             });
             return;
         }
@@ -161,7 +288,20 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
     db.Database.Migrate();
-    SeedData.Initialize(db);
+    if (app.Environment.IsDevelopment())
+    {
+        // Demo school, fake students/payments and well-known test accounts: local development only.
+        SeedData.Initialize(db);
+    }
+    else
+    {
+        // Production: never seed demo data or hard-coded credentials; optionally bootstrap one SuperAdmin from configuration.
+        SeedData.EnsureBootstrapSuperAdmin(
+            db,
+            app.Configuration,
+            scope.ServiceProvider.GetRequiredService<PasswordService>(),
+            scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
+    }
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName }));
@@ -178,3 +318,6 @@ app.MapAuditLogEndpoints();
 app.MapUserEndpoints();
 
 app.Run();
+
+// Exposes the implicit Program class to WebApplicationFactory<Program> in SchoolFeeBackend.Tests.
+public partial class Program { }

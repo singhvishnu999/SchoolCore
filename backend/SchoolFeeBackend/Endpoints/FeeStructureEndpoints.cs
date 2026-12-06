@@ -12,51 +12,51 @@ public static class FeeStructureEndpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
 
-        api.MapGet("/fee-structures", async (FeeStructureService service, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await service.GetFeeStructuresAsync(schoolId));
-        });
+        api.MapGet("/fee-structures", async (FeeStructureService service, ClaimsPrincipal userPrincipal)
+            => Results.Ok(await service.GetFeeStructuresAsync(TenantScope.From(userPrincipal))));
+
+        // schoolId in the body: SuperAdmin picks the school; anyone else may only name their own school (else 403).
         api.MapPost("/fee-structures", async (FeeStructureCreateRequest request, FeeStructureService service, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && request.SchoolId is not null && request.SchoolId != schoolClaim)
+            if (!TenantScope.From(userPrincipal).TryNarrow(request.SchoolId, out var scope))
             {
                 return Results.Forbid();
             }
-            var effectiveSchoolId = schoolClaim ?? request.SchoolId;
-            if (string.IsNullOrWhiteSpace(effectiveSchoolId))
+
+            if (scope.SchoolId is null)
             {
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
-            if (await service.FeeStructureExistsAsync(effectiveSchoolId, request.ClassId))
+
+            if (await service.FeeStructureExistsAsync(scope.SchoolId, request.ClassId))
             {
                 return Results.BadRequest(new { errors = new { classId = new[] { "A fee structure already exists for this class." } } });
             }
-            return Results.Created("/api/fee-structures", await service.CreateFeeStructureAsync(effectiveSchoolId, request));
-        });
+
+            return Results.Created("/api/fee-structures", await service.CreateFeeStructureAsync(scope, request));
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
+
         api.MapPut("/fee-structures/{id}", async (string id, FeeStructureUpdateRequest request, FeeStructureService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var existing = await service.GetFeeStructuresAsync(schoolId);
-            if (!existing.Any(f => f.Id == id)) return Results.NotFound();
             try
             {
-                var dto = await service.UpdateFeeStructureAsync(id, request);
+                var dto = await service.UpdateFeeStructureAsync(id, request, TenantScope.From(userPrincipal));
                 return dto is not null ? Results.Ok(dto) : Results.NotFound();
             }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(new { errors = new { classId = new[] { ex.Message } } });
             }
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
+
         api.MapDelete("/fee-structures/{id}", async (string id, FeeStructureService service, ClaimsPrincipal userPrincipal) =>
         {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            var deleted = await service.DeleteFeeStructureAsync(id, schoolId);
+            var deleted = await service.DeleteFeeStructureAsync(id, TenantScope.From(userPrincipal));
             return deleted ? Results.NoContent() : Results.NotFound();
-        });
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

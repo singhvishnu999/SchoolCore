@@ -14,6 +14,7 @@ const titleByPath: Record<string, string> = {
   '/charge-rules': 'Charge Rules',
   '/audit-log': 'Audit Log',
   '/users': 'User Management',
+  '/schools': 'Schools',
 }
 
 function resolveTitle(pathname: string): string {

@@ -12,17 +12,19 @@ public static class ReferenceEndpoints
     {
         var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
 
-        api.MapGet("/schools", async (ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
+        // Admin and Staff see only their own school; another school's id answers 404 (never 403), so it is not confirmed.
+        api.MapGet("/schools", async (ReferenceService referenceService, ClaimsPrincipal userPrincipal)
+            => Results.Ok(await referenceService.GetSchoolsAsync(TenantScope.From(userPrincipal))));
+
+        api.MapGet("/schools/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await referenceService.GetSchoolsAsync(roleClaim, schoolId));
+            var school = await referenceService.GetSchoolAsync(id, TenantScope.From(userPrincipal));
+            return school is not null ? Results.Ok(school) : Results.NotFound();
         });
 
         api.MapPost("/schools", async (SchoolCreateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            if (roleClaim != "SuperAdmin")
+            if (!TenantScope.From(userPrincipal).IsSuperAdmin)
             {
                 return Results.Forbid();
             }
@@ -31,90 +33,51 @@ public static class ReferenceEndpoints
             return Results.Created($"/api/schools/{school.Id}", school);
         });
 
+        // SuperAdmin: any school. Admin: only their own school. Staff: 403 for their own school, 404 for any other.
         api.MapPut("/schools/{id}", async (string id, SchoolUpdateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolClaim = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && schoolClaim != id)
+            var scope = TenantScope.From(userPrincipal);
+            if (!scope.CanAccess(id))
+            {
+                return Results.NotFound();
+            }
+
+            if (!scope.IsSuperAdmin && scope.Role != UserPermissions.Admin)
             {
                 return Results.Forbid();
             }
 
-            var school = await referenceService.UpdateSchoolAsync(id, request);
+            // Activating/suspending a school is a SuperAdmin decision: an Admin may resend the current status, not change it.
+            if (!scope.IsSuperAdmin)
+            {
+                var current = await referenceService.GetSchoolAsync(id, scope);
+                if (current is null)
+                {
+                    return Results.NotFound();
+                }
+
+                if (!string.Equals(request.Status?.Trim(), current.Status?.Trim(), StringComparison.Ordinal))
+                {
+                    return Results.Problem(
+                        detail: "Only a SuperAdmin can change a school's status.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+
+            var school = await referenceService.UpdateSchoolAsync(id, request, scope);
             return school is not null ? Results.Ok(school) : Results.NotFound();
         });
 
         api.MapDelete("/schools/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
             try
             {
-                var deleted = await referenceService.DeleteSchoolAsync(id, roleClaim);
+                var deleted = await referenceService.DeleteSchoolAsync(id, TenantScope.From(userPrincipal));
                 return deleted ? Results.Ok(new { success = true }) : Results.NotFound();
             }
             catch (UnauthorizedAccessException)
             {
-                return Results.Forbid();
-            }
-        });
-
-        api.MapGet("/students/classes", async (ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
-        {
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            return Results.Ok(await referenceService.GetClassesAsync(schoolId));
-        });
-
-        api.MapPost("/students/classes", async (ClassRoomCreateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
-        {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            if (roleClaim == "Admin" && request.SchoolId is not null && request.SchoolId != schoolId)
-            {
-                return Results.Forbid();
-            }
-
-            if (string.IsNullOrWhiteSpace(schoolId) && string.IsNullOrWhiteSpace(request.SchoolId))
-            {
-                return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
-            }
-
-            try
-            {
-                var classroom = await referenceService.CreateClassAsync(roleClaim, schoolId, schoolId ?? request.SchoolId!, request);
-                return Results.Created($"/api/students/classes/{classroom.Id}", classroom);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return Results.Forbid();
-            }
-        });
-
-        api.MapPut("/students/classes/{id}", async (string id, ClassRoomUpdateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
-        {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            try
-            {
-                var classroom = await referenceService.UpdateClassAsync(id, request, roleClaim, schoolId);
-                return classroom is not null ? Results.Ok(classroom) : Results.NotFound();
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return Results.Forbid();
-            }
-        });
-
-        api.MapDelete("/students/classes/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
-        {
-            var roleClaim = userPrincipal.FindFirst(ClaimTypes.Role)?.Value;
-            var schoolId = userPrincipal.FindFirst("schoolId")?.Value;
-            try
-            {
-                var deleted = await referenceService.DeleteClassAsync(id, roleClaim, schoolId);
-                return deleted ? Results.Ok(new { success = true }) : Results.NotFound();
-            }
-            catch (UnauthorizedAccessException)
-            {
+                // Refused for every non-SuperAdmin before the id is looked up, so nothing about the school is revealed.
                 return Results.Forbid();
             }
             catch (InvalidOperationException ex)
@@ -122,6 +85,48 @@ public static class ReferenceEndpoints
                 return Results.Conflict(new { message = ex.Message });
             }
         });
+
+        api.MapGet("/students/classes", async (ReferenceService referenceService, ClaimsPrincipal userPrincipal)
+            => Results.Ok(await referenceService.GetClassesAsync(TenantScope.From(userPrincipal))));
+
+        // schoolId in the body: SuperAdmin picks the school; anyone else may only name their own school (else 403).
+        api.MapPost("/students/classes", async (ClassRoomCreateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
+        {
+            if (!TenantScope.From(userPrincipal).TryNarrow(request.SchoolId, out var scope))
+            {
+                return Results.Forbid();
+            }
+
+            if (scope.SchoolId is null)
+            {
+                return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
+            }
+
+            var classroom = await referenceService.CreateClassAsync(scope, request);
+            return Results.Created($"/api/students/classes/{classroom.Id}", classroom);
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
+
+        api.MapPut("/students/classes/{id}", async (string id, ClassRoomUpdateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
+        {
+            var classroom = await referenceService.UpdateClassAsync(id, request, TenantScope.From(userPrincipal));
+            return classroom is not null ? Results.Ok(classroom) : Results.NotFound();
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
+
+        api.MapDelete("/students/classes/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
+        {
+            try
+            {
+                var deleted = await referenceService.DeleteClassAsync(id, TenantScope.From(userPrincipal));
+                return deleted ? Results.Ok(new { success = true }) : Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
+        })
+        .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         return app;
     }

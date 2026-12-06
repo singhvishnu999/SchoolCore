@@ -26,9 +26,15 @@ apiClient.interceptors.response.use(
         normalized.validation = resp.errors
         normalized.problem = { type: resp.type, title: resp.title, status: resp.status, detail: resp.detail }
       } else if (resp.type || resp.title) {
-        normalized.problem = { type: resp.type, title: resp.title, status: resp.status, detail: resp.detail }
-        // emit global event for non-validation problem details
-        window.dispatchEvent(new CustomEvent('apiProblem', { detail: { kind: 'problem', problem: normalized.problem } }))
+        normalized.problem = { type: resp.type, title: resp.title, status: resp.status ?? error.response?.status, detail: resp.detail }
+        // Emit a global event for non-validation problem details. Not for a 404: the API also answers 404 for
+        // another school's records, and the page shows its own "not found" state for it.
+        if (error.response?.status !== 404) {
+          window.dispatchEvent(new CustomEvent('apiProblem', { detail: { kind: 'problem', problem: normalized.problem } }))
+        }
+      } else if (typeof resp.message === 'string' && (error.response?.status ?? 0) < 500) {
+        // 4xx business-rule responses such as 409 { message }: pages show these inline, so no global toast.
+        normalized.problem = { status: error.response?.status, detail: resp.message }
       } else {
         normalized.problem = { detail: resp }
         window.dispatchEvent(new CustomEvent('apiProblem', { detail: { kind: 'unknown', problem: normalized.problem } }))

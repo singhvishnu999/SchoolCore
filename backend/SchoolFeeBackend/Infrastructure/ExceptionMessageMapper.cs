@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 
 namespace SchoolFeeBackend.Infrastructure;
@@ -9,6 +10,16 @@ public static class ExceptionMessageMapper
         if (exception is null)
         {
             return "The operation could not be completed. Please review the submitted data and try again.";
+        }
+
+        // Business-rule messages raised by this application are written for end users and are returned as-is.
+        // Framework/library exceptions (EF Core, Npgsql, LINQ, ...) can contain internal details (entity names,
+        // key values, SQL) and are never echoed back verbatim.
+        if ((exception is ValidationException || exception is InvalidOperationException)
+            && IsThrownByApplication(exception)
+            && !string.IsNullOrWhiteSpace(exception.Message))
+        {
+            return exception.Message;
         }
 
         var combinedMessage = BuildCombinedMessage(exception);
@@ -41,13 +52,6 @@ public static class ExceptionMessageMapper
             return "The provided values violate a system rule. Please review them and try again.";
         }
 
-        if (exception is InvalidOperationException invalidOperationException)
-        {
-            return string.IsNullOrWhiteSpace(invalidOperationException.Message)
-                ? "The operation could not be completed. Please review the submitted data and try again."
-                : invalidOperationException.Message;
-        }
-
         if (exception is DbUpdateException)
         {
             return "The record could not be saved because the data conflicts with existing rules. Please review the values and try again.";
@@ -55,6 +59,9 @@ public static class ExceptionMessageMapper
 
         return "The operation could not be completed. Please review the submitted data and try again.";
     }
+
+    private static bool IsThrownByApplication(Exception exception)
+        => exception.TargetSite?.DeclaringType?.Assembly == typeof(ExceptionMessageMapper).Assembly;
 
     private static string BuildCombinedMessage(Exception exception)
     {

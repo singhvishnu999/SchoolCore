@@ -1,8 +1,11 @@
 export function formatCurrency(amount: number): string {
+  // Backend amounts are decimals; never round paise away (receipts must match what was recorded).
+  const hasPaise = !Number.isInteger(Math.round(amount * 100) / 100)
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: hasPaise ? 2 : 0,
+    maximumFractionDigits: hasPaise ? 2 : 0,
   }).format(amount)
 }
 
@@ -21,4 +24,16 @@ export function formatMonth(ym: string): string {
 
 export function cx(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(' ')
+}
+
+/** India Standard Time is a fixed UTC+05:30 (no DST). */
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000
+
+/**
+ * Today's business date in India (IST, UTC+05:30) as `YYYY-MM-DD`.
+ * Use this instead of `new Date().toISOString().slice(0, 10)`, which is the UTC date and lags
+ * India by a day between 00:00 and 05:30 IST.
+ */
+export function todayIST(now: Date = new Date()): string {
+  return new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)
 }

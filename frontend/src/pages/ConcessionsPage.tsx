@@ -3,9 +3,11 @@ import { dashboardsApi } from '@/api'
 import { ErrorState, LoadingBlock, EmptyState } from '@/components/common/States'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { RoleGuard } from '@/components/common/Guards'
+import { useTenantKey } from '@/lib/tenant'
 
 function ConcessionsContent() {
-  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['dashboard', 'concessions'], queryFn: dashboardsApi.concessions })
+  const tenantKey = useTenantKey()
+  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['dashboard', 'concessions', tenantKey], queryFn: dashboardsApi.concessions })
   if (isLoading) return <LoadingBlock />
   if (isError) return <ErrorState title="Concessions unavailable" hint={error?.message ?? 'Server is unreachable. Please refresh or try again.'} onRetry={() => refetch()} />
 

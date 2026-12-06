@@ -9,6 +9,8 @@ import { RoleGuard } from '@/components/common/Guards'
 import { LoadingBlock } from '@/components/common/States'
 import { useConfirm } from '@/components/common/ConfirmDialog'
 import { formatCurrency } from '@/lib/utils'
+import { getErrorMessage } from '@/lib/errors'
+import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 
 const schema = z.object({
   classId: z.string(),
@@ -25,18 +27,22 @@ function ChargeRulesContent() {
   const queryClient = useQueryClient()
   const [showForm, setShowForm] = useState(false)
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null)
-  const [schoolId, setSchoolId] = useState(user?.schoolId ?? '')
-  const [academicYear, setAcademicYear] = useState('')
+  // Only a SuperAdmin picks a school; an Admin's rules always belong to their own school.
+  const superAdmin = isSuperAdmin(user)
+  const [schoolId, setSchoolId] = useState('')
+  const [academicYear, setAcademicYear] = useState(superAdmin ? '' : user?.currentAcademicYear ?? '')
+  const tenantKey = useTenantKey()
 
-  const { data: rules, isLoading } = useQuery({ queryKey: ['charge-rules'], queryFn: chargeRulesApi.list })
-  const { data: classes } = useQuery({ queryKey: ['classes'], queryFn: studentsApi.classes })
-  const { data: chargeTypes } = useQuery({ queryKey: ['charge-types'], queryFn: chargeTypesApi.list })
-  const { data: schools } = useQuery({ queryKey: ['schools'], queryFn: schoolsApi.list })
-  const selectedSchool = schools?.find((school) => school.id === schoolId)
+  const { data: rules, isLoading } = useQuery({ queryKey: ['charge-rules', tenantKey], queryFn: chargeRulesApi.list })
+  const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  const { data: chargeTypes } = useQuery({ queryKey: ['charge-types', tenantKey], queryFn: chargeTypesApi.list })
+  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
+  const selectedSchool = superAdmin ? schools?.find((school) => school.id === schoolId) : undefined
+  const defaultAcademicYear = superAdmin ? selectedSchool?.currentAcademicYear : user?.currentAcademicYear ?? undefined
   const [chargeTypeName, setChargeTypeName] = useState('')
   const [isRecurringMonthly, setIsRecurringMonthly] = useState(true)
   const [chargeTypeMessage, setChargeTypeMessage] = useState<string | null>(null)
-  const filteredClasses = user?.role === 'SuperAdmin'
+  const filteredClasses = superAdmin
     ? classes?.filter((c) => !schoolId || c.schoolId === schoolId)
     : classes?.filter((c) => c.schoolId === user?.schoolId)
 
@@ -56,7 +62,7 @@ function ChargeRulesContent() {
       const cls = classes?.find((c) => c.id === values.classId)
       const type = chargeTypes?.find((t) => t.id === values.chargeTypeId)
       const payload = {
-        schoolId: user?.role === 'Admin' ? undefined : schoolId || undefined,
+        schoolId: schoolIdForRequest(user, schoolId),
         classId: values.classId || null,
         className: cls?.name ?? 'All',
         chargeTypeId: values.chargeTypeId,
@@ -65,7 +71,7 @@ function ChargeRulesContent() {
         amount: values.amount,
         mandatory: values.mandatory,
         remarks: values.remarks,
-        academicYear: academicYear || selectedSchool?.currentAcademicYear || '',
+        academicYear: academicYear || defaultAcademicYear || '',
       }
       return editingRuleId ? chargeRulesApi.update(editingRuleId, payload) : chargeRulesApi.create(payload)
     },
@@ -74,8 +80,13 @@ function ChargeRulesContent() {
       reset()
       setEditingRuleId(null)
       setShowForm(false)
+      setRuleError(null)
+    },
+    onError: (err: unknown) => {
+      setRuleError(getErrorMessage(err, 'Failed to save charge rule.'))
     },
   })
+  const [ruleError, setRuleError] = useState<string | null>(null)
 
   const createChargeTypeMutation = useMutation({
     mutationFn: (input: { name: string; isRecurringMonthly: boolean }) => chargeTypesApi.create(input),
@@ -86,8 +97,8 @@ function ChargeRulesContent() {
       setIsRecurringMonthly(true)
       setChargeTypeMessage('Charge type added successfully.')
     },
-    onError: () => {
-      setChargeTypeMessage('Failed to add charge type. It may already exist.')
+    onError: (err: unknown) => {
+      setChargeTypeMessage(getErrorMessage(err, 'Failed to add charge type. It may already exist.'))
     },
   })
 
@@ -98,16 +109,20 @@ function ChargeRulesContent() {
       queryClient.invalidateQueries({ queryKey: ['charge-rules'] })
       setChargeTypeMessage('Charge type deleted successfully.')
     },
-    onError: () => {
-      setChargeTypeMessage('Failed to delete charge type.')
+    onError: (err: unknown) => {
+      // 409 when the charge type is still used by rules or charges.
+      setChargeTypeMessage(getErrorMessage(err, 'Failed to delete charge type.'))
     },
   })
 
+  const [rulesListError, setRulesListError] = useState<string | null>(null)
   const deleteMutation = useMutation({
     mutationFn: (id: string) => chargeRulesApi.delete(id),
+    onMutate: () => setRulesListError(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['charge-rules'] })
     },
+    onError: (err: unknown) => setRulesListError(getErrorMessage(err, 'Failed to delete charge rule.')),
   })
 
   const handleCreateChargeType = () => {
@@ -154,10 +169,10 @@ function ChargeRulesContent() {
               )}
             />
           </div>
-          {user?.role === 'SuperAdmin' && (
+          {superAdmin && (
             <div>
               <label className="field-label">School</label>
-              <select className="field-input" value={schoolId} onChange={(e) => {
+              <select aria-label="School" className="field-input" value={schoolId} onChange={(e) => {
                 setSchoolId(e.target.value)
                 reset({ ...watch(), classId: '' })
               }}>
@@ -198,7 +213,8 @@ function ChargeRulesContent() {
             <label htmlFor="mandatory" className="text-sm">Mandatory for all matching students</label>
           </div>
           <div className="col-span-2">
-            <button type="submit" disabled={isSubmitting || (user?.role === 'SuperAdmin' && !watch('classId') && !schoolId)} className="btn-gold">Save Rule</button>
+            {ruleError && <p className="mb-2 text-sm text-ledger-rust">{ruleError}</p>}
+            <button type="submit" disabled={isSubmitting || mutation.isPending || (superAdmin && !watch('classId') && !schoolId)} className="btn-gold">Save Rule</button>
           </div>
         </form>
       )}
@@ -207,21 +223,30 @@ function ChargeRulesContent() {
         <div className="space-y-4">
           <div>
             <p className="font-display text-lg font-semibold text-ledger-ink">Charge Types</p>
-            <p className="text-sm text-ledger-muted mt-1">Add or remove charge types used by charge rules and student charges.</p>
+            {/* Charge types are shared by all schools, so only a SuperAdmin may add or remove them (the API enforces this). */}
+            <p className="text-sm text-ledger-muted mt-1">
+              {user?.role === 'SuperAdmin'
+                ? 'Add or remove charge types used by charge rules and student charges.'
+                : 'Charge types are shared by all schools and managed by the SuperAdmin.'}
+            </p>
           </div>
-          <div>
-            <label className="field-label">Name</label>
-            <input value={chargeTypeName} onChange={(e) => setChargeTypeName(e.target.value)} className="field-input" placeholder="e.g. Tuition" />
-          </div>
-          <div className="flex items-center gap-2">
-            <input id="recurring" type="checkbox" checked={isRecurringMonthly} onChange={(e) => setIsRecurringMonthly(e.target.checked)} className="h-4 w-4 rounded border-ledger-line text-ledger-gold focus:ring-ledger-gold" />
-            <label htmlFor="recurring" className="text-sm text-ledger-ink">Recurring monthly</label>
-          </div>
-          <div className="flex items-center gap-3">
-            <button type="button" className="btn-gold" disabled={createChargeTypeMutation.isPending} onClick={handleCreateChargeType}>
-              {createChargeTypeMutation.isPending ? 'Saving…' : 'Add Charge Type'}
-            </button>
-          </div>
+          {user?.role === 'SuperAdmin' && (
+            <>
+              <div>
+                <label className="field-label">Name</label>
+                <input value={chargeTypeName} onChange={(e) => setChargeTypeName(e.target.value)} className="field-input" placeholder="e.g. Tuition" />
+              </div>
+              <div className="flex items-center gap-2">
+                <input id="recurring" type="checkbox" checked={isRecurringMonthly} onChange={(e) => setIsRecurringMonthly(e.target.checked)} className="h-4 w-4 rounded border-ledger-line text-ledger-gold focus:ring-ledger-gold" />
+                <label htmlFor="recurring" className="text-sm text-ledger-ink">Recurring monthly</label>
+              </div>
+              <div className="flex items-center gap-3">
+                <button type="button" className="btn-gold" disabled={createChargeTypeMutation.isPending} onClick={handleCreateChargeType}>
+                  {createChargeTypeMutation.isPending ? 'Saving…' : 'Add Charge Type'}
+                </button>
+              </div>
+            </>
+          )}
           {chargeTypeMessage ? <p className="text-sm text-ledger-muted">{chargeTypeMessage}</p> : null}
         </div>
 
@@ -242,18 +267,20 @@ function ChargeRulesContent() {
                       <td>{type.name}</td>
                       <td>{type.isRecurringMonthly ? 'Yes' : 'No'}</td>
                       <td className="text-right">
-                        <button
-                          type="button"
-                          className="text-sm font-semibold text-ledger-rust hover:underline"
-                          onClick={async () => {
-                            const ok = await confirm('Delete this charge type? This cannot be undone.')
-                            if (ok) {
-                              deleteChargeTypeMutation.mutate(type.id)
-                            }
-                          }}
-                        >
-                          Delete
-                        </button>
+                        {superAdmin && (
+                          <button
+                            type="button"
+                            className="text-sm font-semibold text-ledger-rust hover:underline"
+                            onClick={async () => {
+                              const ok = await confirm('Delete this charge type? This cannot be undone.')
+                              if (ok) {
+                                deleteChargeTypeMutation.mutate(type.id)
+                              }
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -269,6 +296,7 @@ function ChargeRulesContent() {
       </div>
 
       <div className="card overflow-x-auto">
+        {rulesListError && <p role="alert" className="px-4 pt-3 text-sm text-ledger-rust">{rulesListError}</p>}
         {isLoading ? (
           <LoadingBlock />
         ) : (
@@ -295,7 +323,7 @@ function ChargeRulesContent() {
                     <button type="button" className="text-sm text-ledger-goldDark hover:underline" onClick={() => {
                       setEditingRuleId(r.id)
                       setShowForm(true)
-                      setSchoolId(r.schoolId)
+                      if (superAdmin) setSchoolId(r.schoolId)
                       setValue('classId', r.classId ?? '')
                       setValue('chargeTypeId', r.chargeTypeId)
                       setValue('monthIndex', r.monthIndex)

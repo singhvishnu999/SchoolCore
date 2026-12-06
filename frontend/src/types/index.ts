@@ -1,7 +1,7 @@
 // Domain types mirror Rohtas_ERP_Database_Design_Document.md 1:1
 // so the frontend and the eventual .NET DTOs stay in sync.
 
-export type Role = 'SuperAdmin' | 'Admin' | 'Staff' | 'Accountant'
+export type Role = 'SuperAdmin' | 'Admin' | 'Staff'
 
 export interface School {
   id: string
@@ -24,7 +24,25 @@ export interface AuthUser {
   role: Role
   schoolId: string | null
   schoolName?: string
+  /** Current academic year of the user's school (e.g. "2026-27"); null for SuperAdmin / no school. */
+  currentAcademicYear?: string | null
   remarks?: string
+}
+
+/** Shape of every paged list endpoint: { items, total, page, pageSize }. */
+export interface PagedResult<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** POST /students/import result (dry run or real). */
+export interface StudentImportResult {
+  importedCount: number
+  failedCount: number
+  errors: string[]
+  dryRun?: boolean
 }
 
 export interface ClassRoom {
@@ -170,6 +188,13 @@ export interface AppUser {
   active: boolean
   lastLogin?: string
   remarks?: string
+}
+
+/** Body of PUT /api/users/{id}. schoolId must be null for SuperAdmin and set for Admin/Staff. */
+export interface UpdateUserInput {
+  role: Role
+  schoolId: string | null
+  remarks: string | null
 }
 
 export interface ExecutiveDashboardData {

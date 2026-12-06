@@ -13,7 +13,7 @@ public static class SeedData
             return;
         }
 
-        var seedAcademicYear = GetAcademicYearText(DateTime.UtcNow, 4);
+        var seedAcademicYear = GetAcademicYearText(SchoolClock.System.Today, 4);
 
         var school = new School
         {
@@ -238,52 +238,118 @@ public static class SeedData
         context.ClassRooms.AddRange(classes);
         context.ChargeTypes.AddRange(chargeTypes);
         context.ChargeRules.AddRange(chargeRules);
+        context.TransportFees.AddRange(transportFees);
+        context.FeeStructures.AddRange(feeStructures.Where(f => classes.Any(c => c.Id == f.ClassId)));
         context.Students.AddRange(students);
         context.StudentCharges.AddRange(studentCharges);
         context.Payments.AddRange(payments);
 
+        // Allocations are inserted through Payment.Allocations. EnsureDefaultUsers saves, so re-adding them here
+        // (context.PaymentAllocations.AddRange) marked the saved rows as new again and seeding a fresh database
+        // failed with a duplicate PaymentAllocations_pkey.
         EnsureDefaultUsers(context);
-        context.PaymentAllocations.AddRange(paymentAllocations);
 
         context.SaveChanges();
     }
 
     public static void EnsureDefaultUsers(SchoolFeeContext context)
     {
+        // Bootstrap accounts are only created for an empty user table. Existing accounts are never touched:
+        // previously every startup reset these users' passwords to the well-known defaults below, re-activated
+        // them and reassigned their role/school, undoing password changes and deactivations.
+        if (context.AppUsers.Any())
+        {
+            return;
+        }
+
+        // On a fresh database the seeded school is only tracked (not yet saved) when this runs, so check Local first;
+        // querying the database alone would leave the school-scoped accounts without a school.
+        var defaultSchoolId = context.Schools.Local.FirstOrDefault()?.Id
+            ?? context.Schools.OrderBy(s => s.Id).Select(s => s.Id).FirstOrDefault();
+
         var passwordService = new PasswordService();
         var defaultUsers = new List<(string Username, string Role, string? SchoolId, string Password, bool Active)>
         {
             ("vishnu.admin", "SuperAdmin", null, "Super@2026!", true),
-            ("admin.rps", "Admin", context.Schools.FirstOrDefault()?.Id, "Admin@2026!", true),
-            ("staff.meena", "Staff", context.Schools.FirstOrDefault()?.Id, "Staff@2026!", true),
         };
+
+        // School-scoped accounts without a school can do nothing (TenantScope is fail-closed), so only create them with one.
+        if (!string.IsNullOrWhiteSpace(defaultSchoolId))
+        {
+            defaultUsers.Add(("admin.rps", "Admin", defaultSchoolId, "Admin@2026!", true));
+            defaultUsers.Add(("staff.meena", "Staff", defaultSchoolId, "Staff@2026!", true));
+        }
 
         foreach (var (username, role, schoolId, password, active) in defaultUsers)
         {
-            var user = context.AppUsers.FirstOrDefault(existing => existing.Username == username);
-            if (user is null)
+            context.AppUsers.Add(new AppUser
             {
-                context.AppUsers.Add(new AppUser
-                {
-                    Id = Guid.NewGuid().ToString(),
-                    Username = username,
-                    Role = role,
-                    SchoolId = schoolId,
-                    Password = passwordService.HashPassword(password),
-                    Active = active,
-                    LastLogin = null,
-                });
-                continue;
-            }
-
-            user.Role = role;
-            user.SchoolId = schoolId;
-            user.Active = active;
-            user.Password = passwordService.HashPassword(password);
-            user.LastLogin ??= null;
+                Id = Guid.NewGuid().ToString(),
+                Username = username,
+                Role = role,
+                SchoolId = schoolId,
+                Password = passwordService.HashPassword(password),
+                Active = active,
+                LastLogin = null,
+            });
         }
 
         context.SaveChanges();
+    }
+
+    /// <summary>
+    /// Non-Development bootstrap: creates a single SuperAdmin from configuration (Bootstrap:SuperAdminUsername /
+    /// Bootstrap:SuperAdminPassword, e.g. env vars Bootstrap__SuperAdminUsername / Bootstrap__SuperAdminPassword)
+    /// only when there are no users at all. Never creates demo data or well-known credentials, and never throws for
+    /// missing/invalid settings: it logs a warning and skips so the app can still start.
+    /// </summary>
+    public static void EnsureBootstrapSuperAdmin(SchoolFeeContext context, IConfiguration configuration, PasswordService passwordService, ILogger logger)
+    {
+        if (context.AppUsers.Any())
+        {
+            return;
+        }
+
+        var username = configuration["Bootstrap:SuperAdminUsername"]?.Trim();
+        var password = configuration["Bootstrap:SuperAdminPassword"];
+
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        {
+            logger.LogWarning(
+                "No user accounts exist and no bootstrap SuperAdmin is configured, so nobody can sign in. " +
+                "Set Bootstrap__SuperAdminUsername and Bootstrap__SuperAdminPassword and restart to create the first SuperAdmin.");
+            return;
+        }
+
+        if (username.Length < 3)
+        {
+            logger.LogWarning("Bootstrap SuperAdmin was not created: Bootstrap:SuperAdminUsername must be at least 3 characters long.");
+            return;
+        }
+
+        // Same strength rules as UserService.CreateUserAsync.
+        if (password.Length < 8 || !password.Any(char.IsUpper) || !password.Any(char.IsLower) || !password.Any(char.IsDigit))
+        {
+            logger.LogWarning(
+                "Bootstrap SuperAdmin was not created: Bootstrap:SuperAdminPassword must be at least 8 characters and include uppercase, lowercase, and numeric characters.");
+            return;
+        }
+
+        context.AppUsers.Add(new AppUser
+        {
+            Id = Guid.NewGuid().ToString(),
+            Username = username,
+            Role = "SuperAdmin",
+            SchoolId = null,
+            Password = passwordService.HashPassword(password),
+            Active = true,
+            LastLogin = null,
+        });
+        context.SaveChanges();
+
+        logger.LogWarning(
+            "Created bootstrap SuperAdmin '{Username}'. Sign in, change its password, and remove the Bootstrap__SuperAdminPassword setting.",
+            username);
     }
 
     private static DateTime GetAcademicYearStartDate(DateTime now, int startMonth)

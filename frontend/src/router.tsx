@@ -1,49 +1,66 @@
-import { createBrowserRouter } from 'react-router-dom'
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
+import { createBrowserRouter, type RouteObject } from 'react-router-dom'
 import { AppShell } from '@/components/layout/AppShell'
-import { ProtectedRoute } from '@/components/common/Guards'
-import { LoginPage } from '@/pages/LoginPage'
-import { DashboardPage } from '@/pages/DashboardPage'
-import { StudentsPage } from '@/pages/StudentsPage'
-import { ImportStudentsPage } from '@/pages/ImportStudentsPage'
-import { StudentLedgerPage } from '@/pages/StudentLedgerPage'
-import { CollectFeePage } from '@/pages/CollectFeePage'
-import { ReceiptPage } from '@/pages/ReceiptPage'
-import { DefaultersPage } from '@/pages/DefaultersPage'
-import { ConcessionsPage } from '@/pages/ConcessionsPage'
-import { ChargeRulesPage } from '@/pages/ChargeRulesPage'
-import { TransportFeesPage } from '@/pages/TransportFeesPage'
-import { FeeStructuresPage } from '@/pages/FeeStructuresPage'
-import { AuditLogPage } from '@/pages/AuditLogPage'
-import { ExtraChargesPage } from '@/pages/ExtraChargesPage'
-import { SchoolsPage } from '@/pages/SchoolsPage'
-import { UsersPage } from '@/pages/UsersPage'
+import { ProtectedRoute, RoleGuard } from '@/components/common/Guards'
+import { LoadingBlock } from '@/components/common/States'
 
-export const router = createBrowserRouter([
-  { path: '/login', element: <LoginPage /> },
+/** Code-split a page module that uses a named export. */
+function lazyPage<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
+  return lazy(() => load().then((module) => ({ default: module[name] })))
+}
+
+const LoginPage = lazyPage(() => import('@/pages/LoginPage'), 'LoginPage')
+const DashboardPage = lazyPage(() => import('@/pages/DashboardPage'), 'DashboardPage')
+const StudentsPage = lazyPage(() => import('@/pages/StudentsPage'), 'StudentsPage')
+const ImportStudentsPage = lazyPage(() => import('@/pages/ImportStudentsPage'), 'ImportStudentsPage')
+const StudentLedgerPage = lazyPage(() => import('@/pages/StudentLedgerPage'), 'StudentLedgerPage')
+const CollectFeePage = lazyPage(() => import('@/pages/CollectFeePage'), 'CollectFeePage')
+const ReceiptPage = lazyPage(() => import('@/pages/ReceiptPage'), 'ReceiptPage')
+const DefaultersPage = lazyPage(() => import('@/pages/DefaultersPage'), 'DefaultersPage')
+const ConcessionsPage = lazyPage(() => import('@/pages/ConcessionsPage'), 'ConcessionsPage')
+const ChargeRulesPage = lazyPage(() => import('@/pages/ChargeRulesPage'), 'ChargeRulesPage')
+const TransportFeesPage = lazyPage(() => import('@/pages/TransportFeesPage'), 'TransportFeesPage')
+const FeeStructuresPage = lazyPage(() => import('@/pages/FeeStructuresPage'), 'FeeStructuresPage')
+const AuditLogPage = lazyPage(() => import('@/pages/AuditLogPage'), 'AuditLogPage')
+const ExtraChargesPage = lazyPage(() => import('@/pages/ExtraChargesPage'), 'ExtraChargesPage')
+const SchoolsPage = lazyPage(() => import('@/pages/SchoolsPage'), 'SchoolsPage')
+const UsersPage = lazyPage(() => import('@/pages/UsersPage'), 'UsersPage')
+
+export const PAGE_LOADING_LABEL = 'Loading page…'
+
+function page(element: ReactNode) {
+  return <Suspense fallback={<LoadingBlock label={PAGE_LOADING_LABEL} />}>{element}</Suspense>
+}
+
+// Exported separately so tests can mount the real route tree in a memory router.
+export const routes: RouteObject[] = [
+  { path: '/login', element: page(<LoginPage />) },
   {
     element: <ProtectedRoute />,
     children: [
       {
         element: <AppShell />,
         children: [
-          { path: '/', element: <DashboardPage /> },
-          { path: '/students', element: <StudentsPage /> },
-          { path: '/students/import', element: <ImportStudentsPage /> },
-          { path: '/transport-fees', element: <TransportFeesPage /> },
-          { path: '/fee-structures', element: <FeeStructuresPage /> },
-          { path: '/students/:id', element: <StudentLedgerPage /> },
-          { path: '/extra-charges', element: <ExtraChargesPage /> },
-          { path: '/schools', element: <SchoolsPage /> },
-          { path: '/collect-fee', element: <CollectFeePage /> },
-          { path: '/receipts/:id', element: <ReceiptPage /> },
-          { path: '/defaulters', element: <DefaultersPage /> },
-          { path: '/concessions', element: <ConcessionsPage /> },
-          { path: '/charge-rules', element: <ChargeRulesPage /> },
-          { path: '/audit-log', element: <AuditLogPage /> },
-          { path: '/users', element: <UsersPage /> },
+          { path: '/', element: page(<DashboardPage />) },
+          { path: '/students', element: page(<StudentsPage />) },
+          { path: '/students/import', element: page(<ImportStudentsPage />) },
+          { path: '/transport-fees', element: page(<RoleGuard roles={['SuperAdmin', 'Admin']}><TransportFeesPage /></RoleGuard>) },
+          { path: '/fee-structures', element: page(<RoleGuard roles={['SuperAdmin', 'Admin']}><FeeStructuresPage /></RoleGuard>) },
+          { path: '/students/:id', element: page(<StudentLedgerPage />) },
+          { path: '/extra-charges', element: page(<ExtraChargesPage />) },
+          // SuperAdmin manages every school; an Admin gets "My School" (only their own). Staff: no access.
+          { path: '/schools', element: page(<RoleGuard roles={['SuperAdmin', 'Admin']}><SchoolsPage /></RoleGuard>) },
+          { path: '/collect-fee', element: page(<RoleGuard roles={['SuperAdmin', 'Admin', 'Staff']}><CollectFeePage /></RoleGuard>) },
+          { path: '/receipts/:id', element: page(<ReceiptPage />) },
+          { path: '/defaulters', element: page(<DefaultersPage />) },
+          { path: '/concessions', element: page(<ConcessionsPage />) },
+          { path: '/charge-rules', element: page(<ChargeRulesPage />) },
+          { path: '/audit-log', element: page(<AuditLogPage />) },
+          { path: '/users', element: page(<UsersPage />) },
         ],
       },
     ],
   },
 ]
-)
+
+export const router = createBrowserRouter(routes)

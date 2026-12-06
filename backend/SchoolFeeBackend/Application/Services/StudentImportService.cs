@@ -1,9 +1,11 @@
 using System.Data;
+using System.Globalization;
 using ExcelDataReader;
 using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Data;
 using SchoolFeeBackend.Dtos;
 using SchoolFeeBackend.Entities;
+using SchoolFeeBackend.Infrastructure;
 
 namespace SchoolFeeBackend.Application.Services;
 
@@ -18,25 +20,51 @@ public class StudentImportService
         _db = db;
     }
 
-    public record ImportResult(int ImportedCount, int FailedCount, IEnumerable<string> Errors);
+    private const long MaxFileSizeBytes = 10 * 1024 * 1024;
+    private const int MaxDataRows = 5000;
 
-    public async Task<ImportResult> ImportAsync(Stream stream, string? schoolId)
+    /// <summary>
+    /// Validates every row first (required fields, class, duplicates within the file and against the school's existing
+    /// students). With dryRun nothing is saved and ImportedCount is the number of valid rows. Otherwise the import is
+    /// all-or-nothing: if any row fails nothing is saved and the errors are returned; if all rows are valid every student,
+    /// its generated charges and its audit entry are saved in one transaction.
+    /// </summary>
+    public async Task<ImportResult> ImportAsync(Stream stream, string? schoolId, bool dryRun = false, string? changedBy = null)
     {
+        if (string.IsNullOrWhiteSpace(schoolId))
+        {
+            return new ImportResult(0, 0, new[] { "SchoolId is required to import students." }, dryRun);
+        }
+
+        if (stream.CanSeek && stream.Length > MaxFileSizeBytes)
+        {
+            return new ImportResult(0, 0, new[] { $"The file is too large. Maximum allowed size is {MaxFileSizeBytes / (1024 * 1024)} MB." }, dryRun);
+        }
+
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
-        using var reader = ExcelReaderFactory.CreateReader(stream);
-        var conf = new ExcelDataSetConfiguration
+        DataSet ds;
+        try
         {
-            ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = false }
-        };
+            using var reader = ExcelReaderFactory.CreateReader(stream);
+            var conf = new ExcelDataSetConfiguration
+            {
+                ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = false }
+            };
 
-        var ds = reader.AsDataSet(conf);
+            ds = reader.AsDataSet(conf);
+        }
+        catch (Exception)
+        {
+            return new ImportResult(0, 0, new[] { "The uploaded file could not be read. Please upload a valid Excel file (.xlsx or .xls)." }, dryRun);
+        }
+
         var tables = ds.Tables.Cast<DataTable>()
             .Where(t => t.Rows.Count > 0 && t.Columns.Count > 0)
             .ToList();
         if (!tables.Any())
         {
-            return new ImportResult(0, 0, Array.Empty<string>());
+            return new ImportResult(0, 0, Array.Empty<string>(), dryRun);
         }
 
         var studentMasterTable = tables.FirstOrDefault(t => string.Equals(t.TableName, "Student Master", StringComparison.OrdinalIgnoreCase));
@@ -133,10 +161,36 @@ public class StudentImportService
 
         if (!tableHeaderMaps.Any())
         {
-            return new ImportResult(0, 0, new[] { "No worksheet with required student headers was found. Expected headers include Admission No, Student Name, and Class." });
+            return new ImportResult(0, 0, new[] { "No worksheet with required student headers was found. Expected headers include Admission No, Student Name, and Class." }, dryRun);
         }
 
-        var imported = 0;
+        var totalDataRows = tableHeaderMaps.Sum(map => map.Table.Rows.Count - map.HeaderRowIndex - 1);
+        if (totalDataRows > MaxDataRows)
+        {
+            return new ImportResult(0, 0, new[] { $"The file contains {totalDataRows} rows. A maximum of {MaxDataRows} rows can be imported at once." }, dryRun);
+        }
+
+        // Classes are resolved only within the target school (class names such as "Class 1" repeat across schools).
+        var schoolClasses = await _db.ClassRooms
+            .AsNoTracking()
+            .Where(c => c.SchoolId == schoolId)
+            .ToListAsync();
+
+        // Loaded once for the whole file (not per row): duplicate checks and charge generation inputs.
+        var existingStudents = await _db.Students
+            .AsNoTracking()
+            .Where(s => s.SchoolId == schoolId)
+            .Select(s => new { s.AdmissionNo, s.Name, s.FatherName, s.MotherName })
+            .ToListAsync();
+        var existingAdmissionNos = existingStudents.Select(s => s.AdmissionNo).ToHashSet();
+        var existingIdentities = existingStudents
+            .Select(s => StudentService.IdentityKey(s.Name, s.FatherName, s.MotherName))
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        var admissionNoRowsInFile = new Dictionary<int, int>();
+        var identityRowsInFile = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        var validRows = new List<(StudentCreateRequest Request, ClassRoom ClassRoom)>();
         var failed = 0;
         var errors = new List<string>();
 
@@ -150,7 +204,17 @@ public class StudentImportService
                 }
 
                 var cell = row[index];
-                return cell is null || cell == DBNull.Value ? null : cell.ToString()?.Trim();
+                if (cell is null || cell == DBNull.Value)
+                {
+                    return null;
+                }
+
+                if (cell is DateTime dateValue)
+                {
+                    return dateValue.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                }
+
+                return Convert.ToString(cell, CultureInfo.InvariantCulture)?.Trim();
             }
 
             static int? GetInt(Dictionary<string, int> headerMap, DataRow row, string key)
@@ -159,43 +223,69 @@ public class StudentImportService
                 if (string.IsNullOrWhiteSpace(value))
                     return null;
 
-                if (int.TryParse(value, out var result))
+                if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result))
                     return result;
 
-                if (decimal.TryParse(value, out var decimalValue))
-                    return (int)Math.Round(decimalValue);
+                // Numeric Excel cells arrive as doubles (e.g. "1001" or "1001.0"); only accept whole numbers.
+                if (decimal.TryParse(value, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var decimalValue)
+                    && decimalValue == decimal.Truncate(decimalValue)
+                    && decimalValue >= int.MinValue && decimalValue <= int.MaxValue)
+                    return (int)decimalValue;
 
                 return null;
+            }
+
+            static string? NormalizeDate(string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                    return value;
+
+                var formats = new[] { "yyyy-MM-dd", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy", "dd.MM.yyyy", "d.M.yyyy" };
+                return DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                    ? parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                    : value;
             }
 
             for (var rowIndex = headerRowIndex + 1; rowIndex < table.Rows.Count; rowIndex++)
             {
                 var row = table.Rows[rowIndex];
+                var rowNumber = rowIndex + 1;
                 try
                 {
-                    var rowNumber = rowIndex + 1;
                     var admissionNo = GetInt(headerMap, row, "AdmissionNo");
+                    var admissionNoText = GetString(headerMap, row, "AdmissionNo");
                     var name = GetString(headerMap, row, "Name");
                     var className = GetString(headerMap, row, "Class");
                     var transportOptedString = GetString(headerMap, row, "TransportOpted");
                     var transportArea = GetString(headerMap, row, "TransportArea");
-                    var dob = GetString(headerMap, row, "Dob");
+                    var dob = NormalizeDate(GetString(headerMap, row, "Dob"));
                     var fatherName = GetString(headerMap, row, "FatherName");
                     var motherName = GetString(headerMap, row, "MotherName");
                     var gender = GetString(headerMap, row, "Gender");
                     var address = GetString(headerMap, row, "Address");
                     var contactNo = GetString(headerMap, row, "ContactNo");
-                    var status = GetString(headerMap, row, "Status") ?? "Active";
+                    var statusText = GetString(headerMap, row, "Status");
 
-                    if (!admissionNo.HasValue && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dob) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(status))
+                    if (string.IsNullOrWhiteSpace(admissionNoText) && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dob) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(statusText))
                     {
                         continue;
                     }
 
+                    var status = string.IsNullOrWhiteSpace(statusText) ? "Active" : statusText;
+
                     if (!admissionNo.HasValue || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(className))
                     {
                         failed++;
-                        errors.Add($"Row {rowNumber}: Missing required fields (AdmissionNo, Name, Class)");
+                        errors.Add(!string.IsNullOrWhiteSpace(admissionNoText) && !admissionNo.HasValue
+                            ? $"Row {rowNumber}: Admission number '{admissionNoText}' is not a valid whole number"
+                            : $"Row {rowNumber}: Missing required fields (AdmissionNo, Name, Class)");
+                        continue;
+                    }
+
+                    if (admissionNo.Value <= 0)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Admission number must be greater than zero");
                         continue;
                     }
 
@@ -204,11 +294,8 @@ public class StudentImportService
                         || transportOptedString?.Trim().Equals("1", StringComparison.OrdinalIgnoreCase) == true;
 
                     var normalizedClassName = className.Trim();
-                    var classRoom = await _db.ClassRooms.FirstOrDefaultAsync(c =>
-                        c.Id == normalizedClassName ||
-                        c.Name == normalizedClassName ||
-                        EF.Functions.ILike(c.Name, normalizedClassName) ||
-                        EF.Functions.ILike(c.Id, normalizedClassName));
+                    var classRoom = schoolClasses.FirstOrDefault(c => string.Equals(c.Id, normalizedClassName, StringComparison.OrdinalIgnoreCase))
+                        ?? schoolClasses.FirstOrDefault(c => string.Equals(c.Name?.Trim(), normalizedClassName, StringComparison.OrdinalIgnoreCase));
                     if (classRoom is null)
                     {
                         failed++;
@@ -241,25 +328,90 @@ public class StudentImportService
                         schoolId
                     );
 
-                    var effectiveSchoolId = schoolId ?? request.SchoolId;
-                    if (string.IsNullOrWhiteSpace(effectiveSchoolId))
+                    var conflicts = new List<string>();
+                    if (existingAdmissionNos.Contains(admissionNo.Value))
+                    {
+                        conflicts.Add($"Admission number '{admissionNo.Value}' already exists for another student.");
+                    }
+                    else if (admissionNoRowsInFile.TryGetValue(admissionNo.Value, out var firstAdmissionRow))
+                    {
+                        conflicts.Add($"Admission number '{admissionNo.Value}' is repeated in the file (first used on row {firstAdmissionRow}).");
+                    }
+
+                    var identityKey = StudentService.IdentityKey(name, fatherName, motherName);
+                    if (identityKey is not null)
+                    {
+                        if (existingIdentities.Contains(identityKey))
+                        {
+                            conflicts.Add("Student identity already exists for another student.");
+                        }
+                        else if (identityRowsInFile.TryGetValue(identityKey, out var firstIdentityRow))
+                        {
+                            conflicts.Add($"The same student (name, father's and mother's name) is repeated in the file (first on row {firstIdentityRow}).");
+                        }
+                    }
+
+                    admissionNoRowsInFile.TryAdd(admissionNo.Value, rowNumber);
+                    if (identityKey is not null)
+                    {
+                        identityRowsInFile.TryAdd(identityKey, rowNumber);
+                    }
+
+                    if (conflicts.Count > 0)
                     {
                         failed++;
-                        errors.Add($"SchoolId not specified for row Name='{name}'");
+                        errors.Add($"Row {rowNumber}: Student already exists: {string.Join(" ", conflicts)}");
                         continue;
                     }
 
-                    await _studentService.CreateStudentAsync(effectiveSchoolId, request);
-                    imported++;
+                    validRows.Add((request, classRoom));
                 }
                 catch (Exception ex)
                 {
                     failed++;
-                    errors.Add(ex.Message);
+                    errors.Add($"Row {rowNumber}: {ExceptionMessageMapper.ToUserMessage(ex)}");
                 }
             }
         }
 
-        return new ImportResult(imported, failed, errors);
+        if (dryRun)
+        {
+            return new ImportResult(validRows.Count, failed, errors, DryRun: true);
+        }
+
+        if (failed > 0)
+        {
+            // All-or-nothing: one bad row means nothing is imported, so the file can be fixed and uploaded again.
+            errors.Add($"No students were imported because {failed} row(s) failed validation. Fix the rows above and upload the file again.");
+            return new ImportResult(0, failed, errors);
+        }
+
+        if (validRows.Count == 0)
+        {
+            return new ImportResult(0, 0, errors);
+        }
+
+        var context = await _studentService.LoadChargeContextAsync(schoolId);
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            foreach (var (request, classRoom) in validRows)
+            {
+                var student = StudentService.BuildStudent(schoolId, classRoom, request);
+                _studentService.AddStudentWithCharges(student, request, context, changedBy, "Student imported from file");
+            }
+
+            await _db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            // E.g. a student with one of these admission numbers was created concurrently (unique index).
+            await transaction.RollbackAsync();
+            _db.ChangeTracker.Clear();
+            return new ImportResult(0, validRows.Count, new[] { $"No students were imported: {ExceptionMessageMapper.ToUserMessage(ex)}" });
+        }
+
+        return new ImportResult(validRows.Count, 0, errors);
     }
 }

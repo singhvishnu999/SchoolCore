@@ -14,11 +14,18 @@ public class ReferenceService
         _db = db;
     }
 
-    public Task<List<SchoolDto>> GetSchoolsAsync(string? requesterRole, string? requesterSchoolId)
-        => _db.Schools
-            .Where(s => requesterRole != "Admin" || s.Id == requesterSchoolId)
+    // Only a SuperAdmin may list every school; Admin and Staff only see their own school.
+    public Task<List<SchoolDto>> GetSchoolsAsync(TenantScope scope)
+        => scope.ApplySchool(_db.Schools, s => s.Id)
             .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status))
             .ToListAsync();
+
+    /// <summary>One school, or null when it does not exist or is outside the caller's scope.</summary>
+    public Task<SchoolDto?> GetSchoolAsync(string id, TenantScope scope)
+        => scope.ApplySchool(_db.Schools, s => s.Id)
+            .Where(s => s.Id == id)
+            .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status))
+            .FirstOrDefaultAsync();
 
     public async Task<SchoolDto> CreateSchoolAsync(SchoolCreateRequest request)
     {
@@ -42,10 +49,11 @@ public class ReferenceService
         return new SchoolDto(school.Id, school.Name, school.Address, school.DirectorName, school.DirectorPhone, school.PrincipalName, school.PrincipalPhone, school.Location, school.Email, school.AcademicYearStartMonth, school.CurrentAcademicYear, school.Status);
     }
 
-    public async Task<SchoolDto?> UpdateSchoolAsync(string id, SchoolUpdateRequest request)
+    /// <returns>The updated school, or null when it does not exist or is outside the caller's scope (callers check the role).</returns>
+    public async Task<SchoolDto?> UpdateSchoolAsync(string id, SchoolUpdateRequest request, TenantScope scope)
     {
         var school = await _db.Schools.FindAsync(id);
-        if (school is null) return null;
+        if (school is null || !scope.CanAccess(school.Id)) return null;
 
         school.Name = request.Name;
         school.Address = request.Address;
@@ -63,25 +71,20 @@ public class ReferenceService
         return new SchoolDto(school.Id, school.Name, school.Address, school.DirectorName, school.DirectorPhone, school.PrincipalName, school.PrincipalPhone, school.Location, school.Email, school.AcademicYearStartMonth, school.CurrentAcademicYear, school.Status);
     }
 
-    public Task<List<ClassRoom>> GetClassesAsync(string? schoolId)
-        => _db.ClassRooms
-            .Where(c => schoolId == null || c.SchoolId == schoolId)
+    public Task<List<ClassRoom>> GetClassesAsync(TenantScope scope)
+        => scope.ApplySchool(_db.ClassRooms, c => c.SchoolId)
             .OrderBy(c => c.SortOrder)
             .ToListAsync();
 
-    public async Task<ClassRoom> CreateClassAsync(string? requesterRole, string? requesterSchoolId, string schoolId, ClassRoomCreateRequest request)
+    /// <summary>Creates a class in the scope's school (the endpoint has already applied any explicit schoolId with <see cref="TenantScope.TryNarrow"/>).</summary>
+    public async Task<ClassRoom> CreateClassAsync(TenantScope scope, ClassRoomCreateRequest request)
     {
-        if (string.IsNullOrWhiteSpace(schoolId) && string.IsNullOrWhiteSpace(request.SchoolId))
+        if (scope.SchoolId is null)
         {
             throw new ArgumentException("SchoolId is required to create a class.");
         }
 
-        var targetSchoolId = schoolId ?? request.SchoolId!;
-
-        if (requesterRole == "Admin" && targetSchoolId != requesterSchoolId)
-        {
-            throw new UnauthorizedAccessException();
-        }
+        var targetSchoolId = scope.SchoolId;
 
         var classroom = new ClassRoom
         {
@@ -95,15 +98,11 @@ public class ReferenceService
         return classroom;
     }
 
-    public async Task<ClassRoom?> UpdateClassAsync(string id, ClassRoomUpdateRequest request, string? requesterRole, string? requesterSchoolId)
+    /// <returns>The class, or null when it does not exist or belongs to a school outside the caller's scope.</returns>
+    public async Task<ClassRoom?> UpdateClassAsync(string id, ClassRoomUpdateRequest request, TenantScope scope)
     {
         var classroom = await _db.ClassRooms.FindAsync(id);
-        if (classroom is null) return null;
-
-        if (requesterRole == "Admin" && classroom.SchoolId != requesterSchoolId)
-        {
-            throw new UnauthorizedAccessException();
-        }
+        if (classroom is null || !scope.CanAccess(classroom.SchoolId)) return null;
 
         classroom.Name = request.Name;
         classroom.SortOrder = request.SortOrder;
@@ -111,41 +110,29 @@ public class ReferenceService
         return classroom;
     }
 
-    public async Task<bool> DeleteClassAsync(string id, string? requesterRole, string? requesterSchoolId)
+    /// <returns>False when the class does not exist or belongs to a school outside the caller's scope.</returns>
+    public async Task<bool> DeleteClassAsync(string id, TenantScope scope)
     {
         var classroom = await _db.ClassRooms.FindAsync(id);
-        if (classroom is null) return false;
+        if (classroom is null || !scope.CanAccess(classroom.SchoolId)) return false;
 
-        if (requesterRole == "Admin" && classroom.SchoolId != requesterSchoolId)
+        // Deleting a class must never cascade into students and their charges/payments (financial records),
+        // regardless of role. Students have to be moved to another class first.
+        var hasStudents = await _db.Students.AnyAsync(s => s.ClassId == id);
+        if (hasStudents)
         {
-            throw new UnauthorizedAccessException();
+            throw new InvalidOperationException("This class cannot be deleted because students are assigned to it. Move the students to another class first.");
         }
 
-        if (requesterRole != "SuperAdmin")
+        if (!scope.IsSuperAdmin)
         {
-            var hasStudents = await _db.Students.AnyAsync(s => s.ClassId == id);
             var hasFeeStructures = await _db.FeeStructures.AnyAsync(f => f.ClassId == id);
             var hasChargeRules = await _db.ChargeRules.AnyAsync(c => c.ClassId == id);
 
-            if (hasStudents || hasFeeStructures || hasChargeRules)
+            if (hasFeeStructures || hasChargeRules)
             {
                 throw new InvalidOperationException("This class cannot be deleted because it is in use by students, fee structures, or charge rules.");
             }
-        }
-
-        var relatedStudents = await _db.Students.Where(s => s.ClassId == id).ToListAsync();
-        if (relatedStudents.Count > 0)
-        {
-            var studentIds = relatedStudents.Select(s => s.Id).ToList();
-            var relatedCharges = await _db.StudentCharges.Where(c => studentIds.Contains(c.StudentId)).ToListAsync();
-            var relatedPayments = await _db.Payments.Where(p => studentIds.Contains(p.StudentId)).ToListAsync();
-            var paymentIds = relatedPayments.Select(p => p.Id).ToList();
-            var relatedAllocations = await _db.PaymentAllocations.Where(a => paymentIds.Contains(a.PaymentId) || relatedCharges.Select(c => c.Id).Contains(a.StudentChargeId)).ToListAsync();
-
-            _db.PaymentAllocations.RemoveRange(relatedAllocations);
-            _db.Payments.RemoveRange(relatedPayments);
-            _db.StudentCharges.RemoveRange(relatedCharges);
-            _db.Students.RemoveRange(relatedStudents);
         }
 
         var relatedFeeStructures = await _db.FeeStructures.Where(f => f.ClassId == id).ToListAsync();
@@ -157,9 +144,9 @@ public class ReferenceService
         return true;
     }
 
-    public async Task<bool> DeleteSchoolAsync(string id, string? requesterRole)
+    public async Task<bool> DeleteSchoolAsync(string id, TenantScope scope)
     {
-        if (requesterRole != "SuperAdmin")
+        if (!scope.IsSuperAdmin)
         {
             throw new UnauthorizedAccessException();
         }
@@ -174,14 +161,16 @@ public class ReferenceService
         var feeStructures = await _db.FeeStructures.Where(f => f.SchoolId == id).ToListAsync();
         var chargeRules = await _db.ChargeRules.Where(c => c.SchoolId == id).ToListAsync();
         var transportFees = await _db.TransportFees.Where(t => t.SchoolId == id).ToListAsync();
+        // Payments (receipts) are financial records and are never hard-deleted as a side effect, voided or not.
+        var hasPayments = await _db.Payments.AnyAsync(p => p.SchoolId == id || studentIds.Contains(p.StudentId));
+        if (hasPayments)
+        {
+            throw new InvalidOperationException("This school has payment records and cannot be deleted. Mark the school as Suspended instead.");
+        }
+
         var studentCharges = await _db.StudentCharges.Where(c => c.SchoolId == id || studentIds.Contains(c.StudentId)).ToListAsync();
-        var payments = await _db.Payments.Where(p => p.SchoolId == id || studentIds.Contains(p.StudentId)).ToListAsync();
-        var paymentIds = payments.Select(p => p.Id).ToList();
-        var paymentAllocations = await _db.PaymentAllocations.Where(a => paymentIds.Contains(a.PaymentId) || studentCharges.Select(c => c.Id).Contains(a.StudentChargeId)).ToListAsync();
         var users = await _db.AppUsers.Where(u => u.SchoolId == id).ToListAsync();
 
-        _db.PaymentAllocations.RemoveRange(paymentAllocations);
-        _db.Payments.RemoveRange(payments);
         _db.StudentCharges.RemoveRange(studentCharges);
         _db.Students.RemoveRange(students);
         _db.FeeStructures.RemoveRange(feeStructures);
