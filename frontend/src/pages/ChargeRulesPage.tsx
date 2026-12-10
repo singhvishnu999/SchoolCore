@@ -14,9 +14,9 @@ import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 
 const schema = z.object({
   classId: z.string(),
-  chargeTypeId: z.string().min(1),
-  monthIndex: z.coerce.number().min(1).max(12),
-  amount: z.coerce.number().min(1),
+  chargeTypeId: z.string().min(1, 'Select a charge type.'),
+  monthIndex: z.coerce.number().int('Enter a month from 1 to 12.').min(1, 'Enter a month from 1 to 12.').max(12, 'Enter a month from 1 to 12.'),
+  amount: z.coerce.number().gt(0, 'Enter an amount greater than zero.'),
   mandatory: z.boolean().default(true),
   remarks: z.string().optional(),
 })
@@ -47,7 +47,7 @@ function ChargeRulesContent() {
     : classes?.filter((c) => c.schoolId === user?.schoolId)
 
   const confirm = useConfirm()
-  const { register, handleSubmit, control, watch, reset, setValue, formState: { isSubmitting } } = useForm<FormValues>({
+  const { register, handleSubmit, control, watch, reset, setValue, formState: { isSubmitting, errors } } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { classId: '', chargeTypeId: '', monthIndex: 1, amount: 0, mandatory: true, remarks: '' },
   })
@@ -61,6 +61,8 @@ function ChargeRulesContent() {
     mutationFn: (values: FormValues) => {
       const cls = classes?.find((c) => c.id === values.classId)
       const type = chargeTypes?.find((t) => t.id === values.chargeTypeId)
+      // SuperAdmin with "Inferred from class": the year is that of the class's school (the API requires one).
+      const classSchoolYear = superAdmin ? schools?.find((school) => school.id === cls?.schoolId)?.currentAcademicYear : undefined
       const payload = {
         schoolId: schoolIdForRequest(user, schoolId),
         classId: values.classId || null,
@@ -71,7 +73,7 @@ function ChargeRulesContent() {
         amount: values.amount,
         mandatory: values.mandatory,
         remarks: values.remarks,
-        academicYear: academicYear || defaultAcademicYear || '',
+        academicYear: academicYear || defaultAcademicYear || classSchoolYear || '',
       }
       return editingRuleId ? chargeRulesApi.update(editingRuleId, payload) : chargeRulesApi.create(payload)
     },
@@ -195,14 +197,17 @@ function ChargeRulesContent() {
                 </select>
               )}
             />
+            {errors.chargeTypeId && <p className="text-xs text-ledger-rust mt-1">{errors.chargeTypeId.message}</p>}
           </div>
           <div>
             <label className="field-label">Trigger Month (1–12, from academic year start)</label>
             <input type="number" min={1} max={12} className="field-input" {...register('monthIndex')} />
+            {errors.monthIndex && <p className="text-xs text-ledger-rust mt-1">{errors.monthIndex.message}</p>}
           </div>
           <div>
             <label className="field-label">Amount</label>
-            <input type="number" className="field-input" {...register('amount')} />
+            <input type="number" step="0.01" className="field-input" {...register('amount')} />
+            {errors.amount && <p className="text-xs text-ledger-rust mt-1">{errors.amount.message}</p>}
           </div>
           <div className="col-span-2">
             <label className="field-label">Remarks</label>

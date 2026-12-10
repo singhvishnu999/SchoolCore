@@ -1,13 +1,18 @@
 name: CI
 
-# Every push and pull request runs the full test suite. The deployable build artifacts are only produced
-# for pushes to main, and only after both test jobs pass, so nothing untested can be deployed.
+# Every push and pull request runs the full test suite and builds/smoke-tests the production Docker image.
+# Pushes to main are deployed to Render only after ALL of those jobs pass, so nothing untested is deployed.
 on:
   push:
     branches: [main, feature]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+# Least privilege for the GITHUB_TOKEN: no job writes to the repository, so a compromised action or npm package
+# cannot push code (which would then be deployed).
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -85,12 +90,100 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  package:
-    name: Package deployable build
-    needs: [backend, frontend]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  docker:
+    name: Docker image build + smoke test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: schoolcore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t schoolcore:ci .
+
+      - name: Image must not contain development settings
+        run: |
+          if docker run --rm --entrypoint sh schoolcore:ci -c 'ls /app' | grep -q 'appsettings.Development.json'; then
+            echo "appsettings.Development.json must not be in the production image" >&2
+            exit 1
+          fi
+
+      - name: Start container like Render does (Production, $PORT, URL connection string, bootstrap admin)
+        run: |
+          docker run -d --name app --network host \
+            -e PORT=8080 \
+            -e ConnectionStrings__DefaultConnection='postgresql://postgres:postgres@localhost:5432/schoolcore?sslmode=disable' \
+            -e Jwt__Key="$(openssl rand -base64 48)" \
+            -e ReverseProxy__Enabled=true \
+            -e Bootstrap__SuperAdminUsername=ci_owner \
+            -e Bootstrap__SuperAdminPassword='CiOwner123' \
+            schoolcore:ci
+          for i in $(seq 1 60); do
+            if curl -fsS -H 'X-Forwarded-Proto: https' http://localhost:8080/api/health; then echo; break; fi
+            sleep 2
+          done
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          B=http://localhost:8080
+          P='X-Forwarded-Proto: https'
+          curl -fsS -H "$P" $B/api/health | grep -q '"Production"'
+          # React app served from the same origin, including deep links.
+          curl -fsS -H "$P" $B/ | grep -q 'id="root"'
+          curl -fsS -H "$P" $B/students/some-id | grep -q 'id="root"'
+          # Unknown API routes stay JSON 404s.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "$P" $B/api/does-not-exist)" = "404"
+          # Bootstrap SuperAdmin can sign in and the cookie authenticates /api/auth/me.
+          cookie=$(curl -s -D - -o /dev/null -H "$P" -H 'Content-Type: application/json' \
+            -d '{"username":"ci_owner","password":"CiOwner123"}' $B/api/auth/login \
+            | grep -i '^set-cookie: auth_token=' | sed -E 's/^[^:]+: (auth_token=[^;]*).*/\1/' | tr -d '\r')
+          test -n "$cookie"
+          curl -fsS -H "$P" -H "Cookie: $cookie" $B/api/auth/me | grep -q '"SuperAdmin"'
+          # No demo accounts in production.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "$P" -H 'Content-Type: application/json' \
+            -d '{"username":"vishnu.admin","password":"Super@2026!"}' $B/api/auth/login)" = "401"
+
+      - name: Container logs
+        if: always()
+        run: docker logs app || true
+
+  e2e:
+    name: End-to-end tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Server-level connection; the suite creates and drops its own schoolfee_e2e_* database.
+      E2E_DB_SERVER: Host=localhost;Port=5432;Username=postgres;Password=postgres
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
     steps:
       - uses: actions/checkout@v4
 
@@ -102,27 +195,52 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/package-lock.json
 
-      - name: Publish backend
-        run: dotnet publish backend/SchoolFeeBackend/SchoolFeeBackend.csproj --configuration Release --output publish/backend
-
-      - name: Build frontend
+      - name: Install frontend dependencies
+        run: npm ci
         working-directory: frontend
-        env:
-          # Set this repository variable (Settings > Secrets and variables > Actions > Variables) to the production API URL.
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-        run: |
-          npm ci
-          npm run build
 
-      - uses: actions/upload-artifact@v4
+      - name: Install e2e dependencies
+        run: npm ci
+        working-directory: e2e
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: e2e
+
+      # Builds and starts the API (Development seed, throwaway database) and the Vite dev server, then runs the suite.
+      - name: Run Playwright tests
+        run: npx playwright test
+        working-directory: e2e
+
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          name: schoolcore-release
+          name: playwright-report
           path: |
-            publish/backend
-            frontend/dist
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 14
 
-      # Deploy step goes here once the hosting target is known (e.g. Azure App Service, a VPS over SSH, Docker registry).
-      # Production needs these settings on the server: Jwt__Key, ConnectionStrings__DefaultConnection, and for the
-      # very first start only Bootstrap__SuperAdminUsername / Bootstrap__SuperAdminPassword.
+  deploy:
+    name: Deploy to Render
+    needs: [backend, frontend, docker, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Render deploy hook
+        env:
+          # Render dashboard > your service > Settings > Deploy Hook. Store it as a repository secret.
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::notice::RENDER_DEPLOY_HOOK_URL secret is not set; skipping deploy (see DEPLOY.md)."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" > /dev/null
+          echo "Deploy triggered on Render."

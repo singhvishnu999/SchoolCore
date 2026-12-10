@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { auth } from '@/api'
 import { makeAuth, makeUser, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
@@ -13,7 +14,19 @@ vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
 function renderTopbar(role: Role = 'Staff') {
   authState.current = makeAuth(makeUser(role))
-  return render(<Topbar title="Dashboard" onToggleSidebar={() => {}} />)
+  return render(
+    <MemoryRouter initialEntries={['/users']}>
+      <Routes>
+        <Route path="/users" element={<Topbar title="Dashboard" onToggleSidebar={() => {}} />} />
+        <Route path="/login" element={<LoginProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function LoginProbe() {
+  const location = useLocation()
+  return <p data-testid="login-from">{(location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? 'none'}</p>
 }
 
 async function openChangePassword(user: ReturnType<typeof userEvent.setup>) {
@@ -173,5 +186,18 @@ describe('Topbar API problem toast', () => {
       window.dispatchEvent(new CustomEvent('apiProblem', { detail: { kind: 'unknown', problem: { detail: { message: 'Charge type is in use.' } } } }))
     })
     expect(screen.getByText('Charge type is in use.')).toBeInTheDocument()
+  })
+})
+
+describe('Topbar log out', () => {
+  it("logs out and opens the login page without remembering the previous user's page", async () => {
+    renderTopbar('Admin')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /admin\.user/ }))
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }))
+
+    expect(authState.current.logout).toHaveBeenCalledTimes(1)
+    // No "from": the next user to sign in lands on the dashboard, not on /users.
+    expect(screen.getByTestId('login-from')).toHaveTextContent('none')
   })
 })

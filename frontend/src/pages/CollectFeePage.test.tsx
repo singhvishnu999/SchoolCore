@@ -261,6 +261,39 @@ describe('CollectFeePage', () => {
       expect(paymentsApi.create).toHaveBeenCalledWith(expect.objectContaining({ amountReceived: 2100 }))
     })
 
+    it('accepts a balance with paise exactly (the amount inputs allow paise)', async () => {
+      // 1000.30 + 250.60 sums to 1250.8999999999999 in floating point.
+      vi.mocked(studentsApi.ledger).mockResolvedValue({
+        charges: [charge('p1', 'Tuition', 1000.3, PAST), charge('p2', 'Transport', 250.6, PAST)],
+        payments: [],
+      })
+      const { input } = await renderLoaded('Admin')
+      const user = userEvent.setup()
+      expect(input('amountReceived')).toHaveAttribute('step', '0.01')
+      expect(input('concessionGiven')).toHaveAttribute('step', '0.01')
+
+      await user.type(input('amountReceived')!, '{selectall}1250.9')
+      expect(screen.queryByText(/Exceeds total outstanding/)).not.toBeInTheDocument()
+      await user.click(submitButton())
+
+      expect(await screen.findByText('Receipt pay-1')).toBeInTheDocument()
+      expect(paymentsApi.create).toHaveBeenCalledWith(expect.objectContaining({ amountReceived: 1250.9 }))
+    })
+
+    it('pressing Enter in the student search does not record a payment for the student still selected', async () => {
+      const { input } = await renderLoaded('Staff')
+      const user = userEvent.setup()
+      await user.type(input('amountReceived')!, '{selectall}500')
+
+      await user.type(screen.getByPlaceholderText('Type name or admission number…'), 'Bela{Enter}')
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(paymentsApi.create).not.toHaveBeenCalled()
+      expect(screen.getByTestId('location')).toHaveTextContent('/collect-fee')
+    })
+
     it('rejects a zero amount client-side', async () => {
       await renderLoaded('Staff')
       await userEvent.click(submitButton())

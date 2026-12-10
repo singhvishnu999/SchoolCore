@@ -45,16 +45,16 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            if (!DateTime.TryParse(request.DueDate, out _))
+            if (StudentChargeService.ValidateDates(request.DueDate, request.Date) is { } dateError)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["dueDate"] = new[] { "dueDate is not a valid date" }
+                    [dateError.Field] = new[] { dateError.Error }
                 });
             }
 
             var scope = TenantScope.From(userPrincipal);
-            var charge = await service.AddStudentChargeAsync(id, request, scope);
+            var charge = await service.AddStudentChargeAsync(id, request, scope, userPrincipal.Identity?.Name);
             return charge is not null ? Results.Created($"/api/students/{id}/charges/{charge.Id}", charge) : Results.NotFound();
         });
 
@@ -68,16 +68,16 @@ public static class StudentChargeEndpoints
                 });
             }
 
-            if (!DateTime.TryParse(request.DueDate, out _))
+            if (StudentChargeService.ValidateDates(request.DueDate, request.Date) is { } dateError)
             {
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["dueDate"] = new[] { "dueDate is not a valid date" }
+                    [dateError.Field] = new[] { dateError.Error }
                 });
             }
 
             var scope = TenantScope.From(userPrincipal);
-            var updated = await service.UpdateStudentChargeAsync(id, chargeId, request, scope);
+            var updated = await service.UpdateStudentChargeAsync(id, chargeId, request, scope, userPrincipal.Identity?.Name);
             return updated is not null ? Results.Ok(updated) : Results.NotFound();
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
@@ -85,7 +85,7 @@ public static class StudentChargeEndpoints
         api.MapDelete("/students/{id}/charges/{chargeId}", async (string id, string chargeId, StudentChargeService service, ClaimsPrincipal userPrincipal) =>
         {
             var scope = TenantScope.From(userPrincipal);
-            var deleted = await service.DeleteStudentChargeAsync(id, chargeId, scope);
+            var deleted = await service.DeleteStudentChargeAsync(id, chargeId, scope, userPrincipal.Identity?.Name);
             return deleted ? Results.NoContent() : Results.NotFound();
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { chargeRulesApi, chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
@@ -112,5 +112,46 @@ describe('ChargeRulesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
 
     expect(await screen.findByText('Charge type is used by 3 charges and cannot be deleted.')).toBeInTheDocument()
+  })
+})
+
+describe('ChargeRulesPage rule form', () => {
+  beforeEach(() => {
+    vi.mocked(chargeTypesApi.list).mockResolvedValue(chargeTypes)
+    vi.mocked(chargeRulesApi.list).mockResolvedValue([])
+    vi.mocked(chargeRulesApi.create).mockResolvedValue({})
+    vi.mocked(studentsApi.classes).mockResolvedValue([{ id: 'c1', schoolId: 'school-2', name: 'Class 1', sortOrder: 1 }])
+    vi.mocked(schoolsApi.list).mockResolvedValue([{ id: 'school-2', name: 'Hill Top School', currentAcademicYear: '2027-28' }])
+  })
+
+  const selectFor = (placeholderOption: string) => screen.getByRole('option', { name: placeholderOption }).closest('select') as HTMLSelectElement
+
+  it('says what is missing instead of silently ignoring Save', async () => {
+    renderPage('Admin')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ New Charge Rule' }))
+
+    await user.click(screen.getByRole('button', { name: 'Save Rule' }))
+
+    expect(await screen.findByText('Select a charge type.')).toBeInTheDocument()
+    expect(screen.getByText('Enter an amount greater than zero.')).toBeInTheDocument()
+    expect(chargeRulesApi.create).not.toHaveBeenCalled()
+  })
+
+  it("SuperAdmin with the school inferred from the class sends that school's academic year", async () => {
+    renderPage('SuperAdmin')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ New Charge Rule' }))
+    await screen.findByRole('option', { name: 'Class 1' })
+
+    await user.selectOptions(selectFor('All classes'), 'c1')
+    await user.selectOptions(selectFor('Select…'), 'type-exam')
+    const [, amount] = screen.getAllByRole('spinbutton')
+    await user.clear(amount)
+    await user.type(amount, '500')
+    await user.click(screen.getByRole('button', { name: 'Save Rule' }))
+
+    await waitFor(() => expect(chargeRulesApi.create).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(chargeRulesApi.create).mock.calls[0][0]).toMatchObject({ classId: 'c1', schoolId: undefined, academicYear: '2027-28', amount: 500 })
   })
 })

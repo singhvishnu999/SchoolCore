@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
@@ -40,5 +41,41 @@ describe('ExtraChargesPage role gating', () => {
     expect(chargeTypesApi.list).toHaveBeenCalledTimes(1)
     // Only a SuperAdmin needs the list of schools; an Admin uses their own school's academic year.
     expect(schoolsApi.list).toHaveBeenCalledTimes(role === 'SuperAdmin' ? 1 : 0)
+  })
+})
+
+describe('ExtraChargesPage editing', () => {
+  const students = [
+    { id: 'stu-a', schoolId: 'school-1', name: 'Aarav', admissionNo: 1 },
+    { id: 'stu-b', schoolId: 'school-1', name: 'Bela', admissionNo: 2 },
+  ]
+  const chargeOf = (studentId: string) => ({
+    id: `charge-${studentId}`, schoolId: 'school-1', studentId, chargeTypeId: 't-other', chargeTypeName: 'Other',
+    amount: 250, dueDate: '2026-08-01', academicYear: '2026-27', status: 'Active',
+  })
+
+  beforeEach(() => {
+    vi.mocked(studentsApi.list).mockResolvedValue(students)
+    vi.mocked(chargeTypesApi.list).mockResolvedValue([{ id: 't-other', name: 'Other', isRecurringMonthly: false }])
+    vi.mocked(studentsApi.ledger).mockImplementation(async (id: string) => ({ charges: [chargeOf(id)], payments: [] }))
+    vi.mocked(studentsApi.updateCharge).mockResolvedValue({})
+  })
+
+  it('switching to another student drops the charge being edited (it belongs to the previous student)', async () => {
+    renderPage('Admin')
+    const user = userEvent.setup()
+    const studentSelect = () => screen.getByRole('option', { name: 'Select student' }).closest('select') as HTMLSelectElement
+
+    await screen.findByRole('option', { name: 'Aarav (1)' })
+    await user.selectOptions(studentSelect(), 'stu-a')
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('button', { name: 'Save charge' })).toBeInTheDocument()
+
+    await user.selectOptions(studentSelect(), 'stu-b')
+    await screen.findByRole('button', { name: 'Edit' })
+
+    expect(screen.queryByRole('button', { name: 'Save charge' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add Extra Charge' })).toBeInTheDocument()
+    expect(studentsApi.updateCharge).not.toHaveBeenCalled()
   })
 })

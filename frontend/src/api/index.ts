@@ -198,9 +198,10 @@ export const usersApi = {
 
 export const schoolsApi = {
   list: () => apiClient.get('/schools').then((r) => r.data),
-  create: (input: { name: string; address?: string; directorName?: string; directorPhone?: string; principalName?: string; principalPhone?: string; location?: string; email?: string; academicYearStartMonth: number; currentAcademicYear: string; status: 'Active' | 'Suspended' }) =>
+  // receiptPrefix: blank/omitted on create = the school's initials; omitted on update = unchanged (only a SuperAdmin may change it).
+  create: (input: { name: string; address?: string; directorName?: string; directorPhone?: string; principalName?: string; principalPhone?: string; location?: string; email?: string; academicYearStartMonth: number; currentAcademicYear: string; status: 'Active' | 'Suspended'; receiptPrefix?: string }) =>
     apiClient.post('/schools', input).then((r) => r.data),
-  update: (id: string, input: { name: string; address?: string; directorName?: string; directorPhone?: string; principalName?: string; principalPhone?: string; location?: string; email?: string; academicYearStartMonth: number; currentAcademicYear: string; status: 'Active' | 'Suspended' }) =>
+  update: (id: string, input: { name: string; address?: string; directorName?: string; directorPhone?: string; principalName?: string; principalPhone?: string; location?: string; email?: string; academicYearStartMonth: number; currentAcademicYear: string; status: 'Active' | 'Suspended'; receiptPrefix?: string }) =>
     apiClient.put(`/schools/${id}`, input).then((r) => r.data),
   delete: (id: string) => apiClient.delete(`/schools/${id}`).then((r) => r.data),
 }

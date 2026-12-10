@@ -43,13 +43,14 @@ export function ExtraChargesPage() {
   const selectedChargeType = chargeTypes?.find((type: { id: string }) => type.id === chargeTypeId)
 
   useEffect(() => {
+    // A charge being edited belongs to the previously selected student: saving it under another student would fail.
+    setEditChargeId(null)
+    setEditAmount(0)
+    setEditDate('')
+    setEditDescription('')
+    setEditRemarks('')
+    setErrors(null)
     if (!studentId) {
-      setEditChargeId(null)
-      setEditAmount(0)
-      setEditDate('')
-      setEditDescription('')
-      setEditRemarks('')
-      setErrors(null)
       setMessage(null)
       setAcademicYear('')
     }

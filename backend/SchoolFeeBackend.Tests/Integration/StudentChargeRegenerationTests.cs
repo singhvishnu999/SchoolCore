@@ -52,18 +52,18 @@ public class StudentChargeRegenerationTests
 
         var tuitionAfter = await ChargesAsync(studentId, "ct-tuition");
         Assert.Equal(12, tuitionAfter.Count);
-        Assert.Equal(12, tuitionAfter.Select(c => c.DueDate[..7]).Distinct().Count());
+        Assert.Equal(12, tuitionAfter.Select(c => c.Due()[..7]).Distinct().Count());
 
-        var pastDue = tuitionAfter.Where(c => string.CompareOrdinal(c.DueDate, $"{year}-09-10") <= 0).ToList();
+        var pastDue = tuitionAfter.Where(c => string.CompareOrdinal(c.Due(), $"{year}-09-10") <= 0).ToList();
         Assert.Equal(6, pastDue.Count); // April-September
         Assert.All(pastDue, c => Assert.Equal(500m, c.Amount));
         Assert.Equal(tuitionBefore.Take(6).Select(c => c.Id), pastDue.Select(c => c.Id));
 
-        var paidFuture = Assert.Single(tuitionAfter, c => c.DueDate == october);
+        var paidFuture = Assert.Single(tuitionAfter, c => c.Due() == october);
         Assert.Equal(500m, paidFuture.Amount);
-        Assert.Equal(tuitionBefore.Single(c => c.DueDate == october).Id, paidFuture.Id);
+        Assert.Equal(tuitionBefore.Single(c => c.Due() == october).Id, paidFuture.Id);
 
-        var replaced = tuitionAfter.Where(c => string.CompareOrdinal(c.DueDate, october) > 0).ToList();
+        var replaced = tuitionAfter.Where(c => string.CompareOrdinal(c.Due(), october) > 0).ToList();
         Assert.Equal(5, replaced.Count); // November-March
         Assert.All(replaced, c => Assert.Equal(750m, c.Amount));
         Assert.DoesNotContain(replaced, c => tuitionBefore.Any(b => b.Id == c.Id));
@@ -99,7 +99,7 @@ public class StudentChargeRegenerationTests
         await AssertStatusAsync(await _factory.Admin.PutAsJsonAsync($"/api/students/{studentId}", TestStudentBody(admissionNo, newClassId)), HttpStatusCode.OK);
 
         var tuition = await ChargesAsync(studentId, "ct-tuition");
-        Assert.Equal(500m, tuition.Single(c => c.DueDate == $"{year}-10-05").Amount);
+        Assert.Equal(500m, tuition.Single(c => c.Due() == $"{year}-10-05").Amount);
         Assert.Equal(5, tuition.Count(c => c.Amount == 640m));
     }
 
@@ -116,7 +116,7 @@ public class StudentChargeRegenerationTests
 
         var tuition = await ChargesAsync(studentId, "ct-tuition");
         Assert.Equal(6, tuition.Count);
-        Assert.All(tuition, c => Assert.True(string.CompareOrdinal(c.DueDate, $"{year}-09-10") <= 0));
+        Assert.All(tuition, c => Assert.True(string.CompareOrdinal(c.Due(), $"{year}-09-10") <= 0));
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public class StudentChargeRegenerationTests
         var dehri = await ChargesAsync(studentId, "ct-transport");
         Assert.Equal(6, dehri.Count);
         Assert.All(dehri, c => Assert.Equal(350m, c.Amount));
-        Assert.Equal($"{year}-10-05", dehri.First().DueDate);
+        Assert.Equal($"{year}-10-05", dehri.First().Due());
 
         // Pay up to October, then change area: October (paid) keeps the old fee, November-March use the new one.
         var october = $"{year}-10-05";
@@ -145,14 +145,14 @@ public class StudentChargeRegenerationTests
             TestStudentBody(admissionNo, "cls-nur", transportOpted: true, transportArea: "Moresarai")), HttpStatusCode.OK);
         var moresarai = await ChargesAsync(studentId, "ct-transport");
         Assert.Equal(6, moresarai.Count);
-        Assert.Equal(350m, moresarai.Single(c => c.DueDate == october).Amount);
-        Assert.All(moresarai.Where(c => c.DueDate != october), c => Assert.Equal(300m, c.Amount));
+        Assert.Equal(350m, moresarai.Single(c => c.Due() == october).Amount);
+        Assert.All(moresarai.Where(c => c.Due() != october), c => Assert.Equal(300m, c.Amount));
 
         // Opt out: unpaid future transport is removed; the paid October charge stays.
         await AssertStatusAsync(await _factory.Admin.PutAsJsonAsync($"/api/students/{studentId}",
             TestStudentBody(admissionNo, "cls-nur", transportOpted: false, transportArea: "Moresarai")), HttpStatusCode.OK);
         var optedOut = await ChargesAsync(studentId, "ct-transport");
-        Assert.Equal(october, Assert.Single(optedOut).DueDate);
+        Assert.Equal(october, Assert.Single(optedOut).Due());
 
         // Tuition was never touched by transport changes.
         Assert.Equal(tuitionIds, (await ChargesAsync(studentId, "ct-tuition")).Select(c => c.Id).ToList());
@@ -171,14 +171,14 @@ public class StudentChargeRegenerationTests
         var ledger = await GetLedgerAsync(_factory.Admin, studentId);
         var paymentId = (await CreatePaymentAsync(_factory.Admin, studentId, ledger.TotalOutstandingThrough(october))).GetProperty("id").GetString();
         await AssertStatusAsync(await _factory.Admin.PostAsJsonAsync($"/api/payments/{paymentId}/void", new { reason = "Voided for the test", changedBy = "x" }), HttpStatusCode.NoContent);
-        var octoberChargeId = (await ChargesAsync(studentId, "ct-tuition")).Single(c => c.DueDate == october).Id;
+        var octoberChargeId = (await ChargesAsync(studentId, "ct-tuition")).Single(c => c.Due() == october).Id;
 
         await AssertStatusAsync(await _factory.Admin.PutAsJsonAsync($"/api/students/{studentId}", TestStudentBody(admissionNo, newClassId)), HttpStatusCode.OK);
 
         var octoberCharge = await _factory.WithDbAsync(db => db.StudentCharges.AsNoTracking().SingleAsync(c => c.Id == octoberChargeId));
         Assert.Equal("Voided", octoberCharge.Status);
         var tuition = await ChargesAsync(studentId, "ct-tuition");
-        Assert.Equal(820m, tuition.Single(c => c.DueDate == october).Amount);
+        Assert.Equal(820m, tuition.Single(c => c.Due() == october).Amount);
         Assert.Equal(6, tuition.Count(c => c.Amount == 820m));
     }
 }

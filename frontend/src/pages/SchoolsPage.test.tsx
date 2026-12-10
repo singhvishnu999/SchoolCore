@@ -10,8 +10,8 @@ vi.mock('@/api')
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
-const school = { id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active' }
-const otherSchool = { id: 'school-2', name: 'Hill Top School', directorName: 'Mr. Other', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active' }
+const school = { id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA' }
+const otherSchool = { id: 'school-2', name: 'Hill Top School', directorName: 'Mr. Other', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'HTS' }
 
 function rowOf(name: string) {
   return screen.getAllByText(name).map((el) => el.closest('tr')).find(Boolean) as HTMLTableRowElement
@@ -66,6 +66,110 @@ describe('SchoolsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
 
     expect(await screen.findByText('School has payments and cannot be deleted.')).toBeInTheDocument()
+  })
+
+  it('after deleting a school, refreshes every cached list (its students, users, fees… are gone too)', async () => {
+    vi.mocked(schoolsApi.delete).mockResolvedValue({ success: true })
+    authState.current = makeAuth(makeUser('SuperAdmin'))
+    const { queryClient } = renderWithProviders(<SchoolsPage />, { route: '/schools' })
+    queryClient.setQueryData(['students', 'paged', {}, 'tenant:x'], { items: [{ id: 'gone' }], total: 1, page: 1, pageSize: 25 })
+    const user = userEvent.setup()
+
+    await screen.findAllByText('Green Valley Academy')
+    await user.click(within(rowOf('Green Valley Academy')).getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(await screen.findByText('School deleted successfully.')).toBeInTheDocument()
+    expect(queryClient.getQueryState(['students', 'paged', {}, 'tenant:x'])?.isInvalidated).toBe(true)
+  })
+
+  describe('receipt prefix', () => {
+    it('SuperAdmin sets a prefix on a new school (upper-cased); blank lets the server use the initials', async () => {
+      vi.mocked(schoolsApi.create).mockResolvedValue({ ...school, id: 'school-3' })
+      authState.current = makeAuth(makeUser('SuperAdmin'))
+      renderWithProviders(<SchoolsPage />, { route: '/schools' })
+      const user = userEvent.setup()
+
+      await screen.findAllByText('Green Valley Academy')
+      expect(within(rowOf('Green Valley Academy')).getByText('GVA')).toBeInTheDocument()
+      await user.type(screen.getByPlaceholderText('e.g. Rohtas Public School'), 'Sunrise Academy')
+      await user.type(screen.getByLabelText('Receipt Prefix'), 'sra1')
+      expect(screen.getByLabelText('Receipt Prefix')).toHaveValue('SRA1')
+      await user.click(screen.getByRole('button', { name: 'Add School' }))
+
+      await screen.findByText('School added successfully.')
+      expect(vi.mocked(schoolsApi.create).mock.calls[0][0]).toMatchObject({ name: 'Sunrise Academy', receiptPrefix: 'SRA1' })
+
+      await user.type(screen.getByPlaceholderText('e.g. Rohtas Public School'), 'Moonlight School')
+      await user.click(screen.getByRole('button', { name: 'Add School' }))
+      await vi.waitFor(() => expect(schoolsApi.create).toHaveBeenCalledTimes(2))
+      expect(vi.mocked(schoolsApi.create).mock.calls[1][0].receiptPrefix).toBeUndefined()
+    })
+
+    it('SuperAdmin edits the prefix of an existing school', async () => {
+      authState.current = makeAuth(makeUser('SuperAdmin'))
+      renderWithProviders(<SchoolsPage />, { route: '/schools' })
+      const user = userEvent.setup()
+
+      await screen.findAllByText('Green Valley Academy')
+      await user.click(within(rowOf('Green Valley Academy')).getByRole('button', { name: 'Edit' }))
+      const prefixInput = screen.getByLabelText('Receipt Prefix')
+      expect(prefixInput).toHaveValue('GVA')
+      await user.clear(prefixInput)
+      await user.type(prefixInput, 'GVS')
+      await user.click(screen.getByRole('button', { name: 'Update School' }))
+
+      await screen.findByText('School updated successfully.')
+      expect(vi.mocked(schoolsApi.update).mock.calls[0][1]).toMatchObject({ receiptPrefix: 'GVS' })
+    })
+
+    it('shows the server error for a prefix already used by another school', async () => {
+      vi.mocked(schoolsApi.create).mockRejectedValue({ problem: { status: 409, detail: { message: "Receipt prefix 'HTS' is already used by another school." } } })
+      authState.current = makeAuth(makeUser('SuperAdmin'))
+      renderWithProviders(<SchoolsPage />, { route: '/schools' })
+      const user = userEvent.setup()
+
+      await screen.findAllByText('Green Valley Academy')
+      await user.type(screen.getByPlaceholderText('e.g. Rohtas Public School'), 'Copy School')
+      await user.type(screen.getByLabelText('Receipt Prefix'), 'HTS')
+      await user.click(screen.getByRole('button', { name: 'Add School' }))
+
+      expect(await screen.findByText("Receipt prefix 'HTS' is already used by another school.")).toBeInTheDocument()
+    })
+
+    it('shows the server validation error for a malformed prefix', async () => {
+      vi.mocked(schoolsApi.update).mockRejectedValue({
+        problem: { status: 400, title: 'One or more validation errors occurred.' },
+        validation: { ReceiptPrefix: ['Receipt prefix must be 2 to 6 letters (A-Z) or digits, e.g. RPS.'] },
+      })
+      authState.current = makeAuth(makeUser('SuperAdmin'))
+      renderWithProviders(<SchoolsPage />, { route: '/schools' })
+      const user = userEvent.setup()
+
+      await screen.findAllByText('Green Valley Academy')
+      await user.click(within(rowOf('Green Valley Academy')).getByRole('button', { name: 'Edit' }))
+      await user.clear(screen.getByLabelText('Receipt Prefix'))
+      await user.type(screen.getByLabelText('Receipt Prefix'), 'G')
+      await user.click(screen.getByRole('button', { name: 'Update School' }))
+
+      expect(await screen.findByText('Receipt prefix must be 2 to 6 letters (A-Z) or digits, e.g. RPS.')).toBeInTheDocument()
+    })
+
+    it('Admin sees the prefix read-only and never sends it', async () => {
+      authState.current = makeAuth(makeUser('Admin'))
+      renderWithProviders(<SchoolsPage />, { route: '/schools' })
+      const user = userEvent.setup()
+
+      await screen.findAllByText('Green Valley Academy')
+      expect(within(rowOf('Green Valley Academy')).getByText('GVA')).toBeInTheDocument()
+      await user.click(within(rowOf('Green Valley Academy')).getByRole('button', { name: 'Edit' }))
+      expect(screen.queryByLabelText('Receipt Prefix')).not.toBeInTheDocument()
+      expect(screen.getByTestId('receipt-prefix-readonly')).toHaveTextContent('GVA')
+      await user.click(screen.getByRole('button', { name: 'Update School' }))
+
+      await screen.findByText('School updated successfully.')
+      expect(vi.mocked(schoolsApi.update).mock.calls[0][1].receiptPrefix).toBeUndefined()
+    })
   })
 
   describe('multi-school isolation', () => {

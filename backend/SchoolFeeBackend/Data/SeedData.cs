@@ -5,7 +5,8 @@ namespace SchoolFeeBackend.Data;
 
 public static class SeedData
 {
-    public static void Initialize(SchoolFeeContext context)
+    /// <param name="clock">Business clock (IST); defaults to the system clock. The demo data is dated relative to it.</param>
+    public static void Initialize(SchoolFeeContext context, SchoolClock? clock = null)
     {
         if (context.Schools.Any())
         {
@@ -13,12 +14,18 @@ public static class SeedData
             return;
         }
 
-        var seedAcademicYear = GetAcademicYearText(SchoolClock.System.Today, 4);
+        var today = (clock ?? SchoolClock.System).Today;
+        var seedAcademicYear = GetAcademicYearText(today, 4);
+        // Demo charges/payments are placed in the first months of the seeded academic year (they were hard-coded to
+        // April-July 2026, so a database seeded from April 2027 on had charges outside the year they were labelled with).
+        var seedAcademicStart = GetAcademicYearStartDate(today, 4);
+        DateOnly SeedDate(int monthOffset, int day) => seedAcademicStart.AddMonths(monthOffset).AddDays(day - 1);
 
         var school = new School
         {
             Id = "sch-rohtas",
             Name = "Rohtas Public School",
+            ReceiptPrefix = "RPS",
             Address = "Moresarai, Sasaram, Rohtas",
             AcademicYearStartMonth = 4,
             CurrentAcademicYear = seedAcademicYear,
@@ -106,14 +113,14 @@ public static class SeedData
                 Village = Pick(villages, rand),
                 ContactNo = $"9{rand.Next(100000000, 1000000000):D9}",
                 TransportOpted = transportOpted,
-                AdmissionDate = "2025-04-01",
+                AdmissionDate = IsoDate.ToText(seedAcademicStart.AddYears(-1)),
                 Status = "Active",
             });
         }
 
         var studentCharges = new List<StudentCharge>();
         var chargeSeq = 1;
-        var monthsSoFar = new[] { "2026-04", "2026-05", "2026-06", "2026-07" };
+        var monthsSoFar = Enumerable.Range(0, 4).Select(offset => SeedDate(offset, 1)).ToArray();
 
         foreach (var student in students)
         {
@@ -126,9 +133,9 @@ public static class SeedData
                     StudentId = student.Id,
                     ChargeTypeId = "ct-tuition",
                     ChargeTypeName = "Tuition",
-                    Description = $"Tuition — {ym}",
+                    Description = $"Tuition — {IsoDate.MonthKey(ym)}",
                     Amount = tuitionByClass[student.ClassId],
-                    DueDate = $"{ym}-05",
+                    DueDate = ym.AddDays(4),
                     AcademicYear = seedAcademicYear,
                     Status = "Active",
                 });
@@ -142,9 +149,9 @@ public static class SeedData
                         StudentId = student.Id,
                         ChargeTypeId = "ct-transport",
                         ChargeTypeName = "Transport",
-                        Description = $"Transport — {ym}",
+                        Description = $"Transport — {IsoDate.MonthKey(ym)}",
                         Amount = 400,
-                        DueDate = $"{ym}-05",
+                        DueDate = ym.AddDays(4),
                         AcademicYear = seedAcademicYear,
                         Status = "Active",
                     });
@@ -162,7 +169,7 @@ public static class SeedData
                     ChargeTypeName = "Books",
                     Description = "Book set",
                     Amount = 1200,
-                    DueDate = "2026-05-10",
+                    DueDate = SeedDate(1, 10),
                     AcademicYear = seedAcademicYear,
                     Status = "Active",
                 });
@@ -219,8 +226,9 @@ public static class SeedData
                 StudentName = student.Name,
                 AdmissionNo = student.AdmissionNo,
                 ClassName = student.ClassName,
-                ReceiptNo = $"RPS-{receiptSeq.ToString().PadLeft(5, '0')}",
-                PaymentDate = "2026-07-10",
+                ReceiptNo = PaymentService.FormatReceiptNo(school.ReceiptPrefix, receiptSeq),
+                // Never in the future (early in a new academic year the fourth month has not come yet).
+                PaymentDate = SeedDate(3, 10) <= today ? SeedDate(3, 10) : today,
                 AmountReceived = amountToAllocate,
                 ConcessionGiven = rand.NextDouble() > 0.85 ? 200 : 0,
                 Mode = Pick(new[] { "Cash", "UPI", "Cheque", "Bank Transfer" }, rand),
@@ -243,6 +251,8 @@ public static class SeedData
         context.Students.AddRange(students);
         context.StudentCharges.AddRange(studentCharges);
         context.Payments.AddRange(payments);
+        // The school's receipt sequence continues after the seeded receipts.
+        context.ReceiptCounters.Add(new ReceiptCounter { SchoolId = school.Id, LastNumber = receiptSeq - 1 });
 
         // Allocations are inserted through Payment.Allocations. EnsureDefaultUsers saves, so re-adding them here
         // (context.PaymentAllocations.AddRange) marked the saved rows as new again and seeding a fresh database
@@ -352,15 +362,15 @@ public static class SeedData
             username);
     }
 
-    private static DateTime GetAcademicYearStartDate(DateTime now, int startMonth)
+    private static DateOnly GetAcademicYearStartDate(DateOnly today, int startMonth)
     {
-        var year = now.Month < startMonth ? now.Year - 1 : now.Year;
-        return new DateTime(year, startMonth, 1);
+        var year = today.Month < startMonth ? today.Year - 1 : today.Year;
+        return new DateOnly(year, startMonth, 1);
     }
 
-    private static string GetAcademicYearText(DateTime now, int startMonth)
+    private static string GetAcademicYearText(DateOnly today, int startMonth)
     {
-        var academicStart = GetAcademicYearStartDate(now, startMonth);
-        return $"{academicStart:yyyy}-{academicStart.AddYears(1):yy}";
+        var academicStart = GetAcademicYearStartDate(today, startMonth);
+        return $"{academicStart.Year.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{(academicStart.Year + 1) % 100:00}";
     }
 }

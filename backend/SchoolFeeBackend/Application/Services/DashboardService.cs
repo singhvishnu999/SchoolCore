@@ -22,27 +22,30 @@ public class DashboardService
         var studentCount = await scope.ApplySchool(_db.Students, s => s.SchoolId).Where(s => s.Status == "Active").CountAsync();
 
         var byMonth = new Dictionary<string, (decimal Collected, decimal Due)>();
-        var activeCharges = await scope.ApplySchool(_db.StudentCharges, c => c.SchoolId).Where(c => c.Status == "Active").ToListAsync();
+        // Due/outstanding cover active students only, like the student count and the defaulters list: a student who
+        // Left keeps the rest of the year's generated charges, which would otherwise keep "falling due" every month.
+        var activeStudentIds = scope.ApplySchool(_db.Students, s => s.SchoolId).Where(s => s.Status == "Active").Select(s => s.Id);
+        var activeCharges = await scope.ApplySchool(_db.StudentCharges, c => c.SchoolId)
+            .Where(c => c.Status == "Active" && activeStudentIds.Contains(c.StudentId))
+            .ToListAsync();
         var activePayments = await scope.ApplySchool(_db.Payments, p => p.SchoolId).Where(p => p.Status == "Active").ToListAsync();
 
         // Outstanding must net off concessions as well as cash (both are allocated to charges), matching per-student balances.
         var appliedByCharge = await ActiveAllocationsByChargeAsync(scope);
         // Headline due/outstanding are year-to-date: only charges already due count (the year's charges are generated up front).
-        var today = _clock.TodayIso();
+        var today = _clock.Today;
         var (totalDue, totalBalance) = FeeBalance.DueToDate(activeCharges, appliedByCharge, today);
 
         foreach (var charge in activeCharges)
         {
-            var month = ToMonthKey(charge.DueDate);
-            if (month is null) continue;
+            var month = IsoDate.MonthKey(charge.DueDate);
             if (!byMonth.ContainsKey(month)) byMonth[month] = (0, 0);
             byMonth[month] = (byMonth[month].Collected, byMonth[month].Due + charge.Amount);
         }
 
         foreach (var payment in activePayments)
         {
-            var month = ToMonthKey(payment.PaymentDate);
-            if (month is null) continue;
+            var month = IsoDate.MonthKey(payment.PaymentDate);
             if (!byMonth.ContainsKey(month)) byMonth[month] = (0, 0);
             byMonth[month] = (byMonth[month].Collected + payment.AmountReceived, byMonth[month].Due);
         }
@@ -65,7 +68,7 @@ public class DashboardService
             classRows[payment.ClassName] = (classRows[payment.ClassName].Collected + payment.AmountReceived, classRows[payment.ClassName].Due);
         }
 
-        var collectionByMonth = byMonth.OrderBy(x => x.Key).Select(x => new MonthlyCollectionDto(x.Key, x.Value.Collected, x.Value.Due));
+        var collectionByMonth = byMonth.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new MonthlyCollectionDto(x.Key, x.Value.Collected, x.Value.Due));
         var collectionByClass = classRows.OrderBy(x => x.Key).Select(x => new ClassCollectionDto(x.Key, x.Value.Collected, x.Value.Due));
 
         return new ExecutiveDashboardDto(totalDue, totalCollected, totalBalance, studentCount, collectionByMonth, collectionByClass);
@@ -83,7 +86,7 @@ public class DashboardService
             .ToListAsync())
             .ToLookup(c => c.StudentId);
         var appliedByCharge = await ActiveAllocationsByChargeAsync(scope);
-        var today = _clock.TodayIso();
+        var today = _clock.Today;
 
         var defaulters = new List<DefaulterDto>();
 
@@ -111,12 +114,4 @@ public class DashboardService
             .GroupBy(a => a.StudentChargeId)
             .Select(g => new { ChargeId = g.Key, Total = g.Sum(a => a.AmountApplied) })
             .ToDictionaryAsync(x => x.ChargeId, x => x.Total);
-
-    // Slicing [..7] threw on short/non-ISO dates (manually entered due dates), failing the whole dashboard.
-    private static string? ToMonthKey(string? date)
-    {
-        if (string.IsNullOrWhiteSpace(date)) return null;
-        if (date.Length >= 7 && date[4] == '-') return date[..7];
-        return DateTime.TryParse(date, out var parsed) ? parsed.ToString("yyyy-MM") : null;
-    }
 }

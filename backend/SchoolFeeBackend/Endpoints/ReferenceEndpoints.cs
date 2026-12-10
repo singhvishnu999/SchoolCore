@@ -29,8 +29,26 @@ public static class ReferenceEndpoints
                 return Results.Forbid();
             }
 
-            var school = await referenceService.CreateSchoolAsync(request);
-            return Results.Created($"/api/schools/{school.Id}", school);
+            if (ReferenceService.ValidateAcademicYear(request.CurrentAcademicYear) is { } academicYearError)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["CurrentAcademicYear"] = new[] { academicYearError } });
+            }
+
+            // Blank: the default prefix (initials of the name) is assigned.
+            if (!string.IsNullOrWhiteSpace(request.ReceiptPrefix) && ReceiptPrefixes.Validate(request.ReceiptPrefix) is { } prefixError)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["ReceiptPrefix"] = new[] { prefixError } });
+            }
+
+            try
+            {
+                var school = await referenceService.CreateSchoolAsync(request);
+                return Results.Created($"/api/schools/{school.Id}", school);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
         });
 
         // SuperAdmin: any school. Admin: only their own school. Staff: 403 for their own school, 404 for any other.
@@ -62,10 +80,37 @@ public static class ReferenceEndpoints
                         detail: "Only a SuperAdmin can change a school's status.",
                         statusCode: StatusCodes.Status403Forbidden);
                 }
+
+                // Receipt numbering is a SuperAdmin decision too: omitted (null) or the current prefix is accepted.
+                if (!string.IsNullOrWhiteSpace(request.ReceiptPrefix)
+                    && !string.Equals(ReceiptPrefixes.Normalize(request.ReceiptPrefix), current.ReceiptPrefix, StringComparison.Ordinal))
+                {
+                    return Results.Problem(
+                        detail: "Only a SuperAdmin can change a school's receipt prefix.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
             }
 
-            var school = await referenceService.UpdateSchoolAsync(id, request, scope);
-            return school is not null ? Results.Ok(school) : Results.NotFound();
+            if (ReferenceService.ValidateAcademicYear(request.CurrentAcademicYear) is { } academicYearError)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["CurrentAcademicYear"] = new[] { academicYearError } });
+            }
+
+            // Blank keeps the current prefix.
+            if (!string.IsNullOrWhiteSpace(request.ReceiptPrefix) && ReceiptPrefixes.Validate(request.ReceiptPrefix) is { } prefixError)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["ReceiptPrefix"] = new[] { prefixError } });
+            }
+
+            try
+            {
+                var school = await referenceService.UpdateSchoolAsync(id, request, scope);
+                return school is not null ? Results.Ok(school) : Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
         });
 
         api.MapDelete("/schools/{id}", async (string id, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
@@ -102,15 +147,29 @@ public static class ReferenceEndpoints
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
 
-            var classroom = await referenceService.CreateClassAsync(scope, request);
-            return Results.Created($"/api/students/classes/{classroom.Id}", classroom);
+            try
+            {
+                var classroom = await referenceService.CreateClassAsync(scope, request);
+                return Results.Created($"/api/students/classes/{classroom.Id}", classroom);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
 
         api.MapPut("/students/classes/{id}", async (string id, ClassRoomUpdateRequest request, ReferenceService referenceService, ClaimsPrincipal userPrincipal) =>
         {
-            var classroom = await referenceService.UpdateClassAsync(id, request, TenantScope.From(userPrincipal));
-            return classroom is not null ? Results.Ok(classroom) : Results.NotFound();
+            try
+            {
+                var classroom = await referenceService.UpdateClassAsync(id, request, TenantScope.From(userPrincipal));
+                return classroom is not null ? Results.Ok(classroom) : Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
         })
         .RequireAuthorization("RequireAdminOrSuperAdmin");
 

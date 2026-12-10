@@ -117,7 +117,10 @@ export function StudentsPage() {
       })
     },
     onSuccess: () => {
+      // A new student gets their year's charges at once: the dashboards' totals change too.
       queryClient.invalidateQueries({ queryKey: ['students'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      setApiErrors(null)
       setAdmissionNo(0)
       setName('')
       setSelectedClassId('')
@@ -153,6 +156,7 @@ export function StudentsPage() {
     mutationFn: (id: string) => studentsApi.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['students'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       setDeleteError(null)
       setMessage('Student deleted successfully.')
     },

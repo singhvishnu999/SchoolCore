@@ -14,5 +14,5 @@ public class SchoolService
     }
 
     public Task<List<SchoolDto>> GetSchoolsAsync()
-        => _db.Schools.Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status)).ToListAsync();
+        => _db.Schools.Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status, s.ReceiptPrefix)).ToListAsync();
 }

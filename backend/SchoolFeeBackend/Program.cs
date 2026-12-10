@@ -54,7 +54,8 @@ if (reverseProxyEnabled)
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-        options.ForwardLimit = 1;
+        // Number of proxy hops in front of the app (1 for a single proxy). Configurable for hosts with an extra edge layer.
+        options.ForwardLimit = Math.Max(1, builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 1);
         options.KnownProxies.Clear();
         options.KnownNetworks.Clear();
         foreach (var proxy in knownProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
@@ -79,6 +80,8 @@ if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException("A database connection string is required.");
 }
+// Accept provider URLs (postgresql://user:pass@host/db?sslmode=require) as well as Npgsql key=value strings.
+connectionString = DatabaseUrl.ToNpgsqlConnectionString(connectionString);
 
 builder.Services.AddDbContext<SchoolFeeContext>(options =>
     options.UseNpgsql(connectionString)
@@ -215,6 +218,12 @@ builder.Services.AddScoped<StudentImportService>();
 
 var app = builder.Build();
 
+// Single-container deployment: the built React app is copied into wwwroot and served from the same origin as the API,
+// so the auth cookie stays first-party and no CORS setup is needed. In local development wwwroot is absent and Vite
+// serves the frontend instead.
+var spaIndexPath = app.Environment.WebRootPath is { } webRoot ? Path.Combine(webRoot, "index.html") : null;
+var serveSpa = spaIndexPath is not null && File.Exists(spaIndexPath);
+
 if (reverseProxyEnabled)
 {
     if (trustAnyProxy)
@@ -226,7 +235,7 @@ if (reverseProxyEnabled)
     app.UseForwardedHeaders();
 }
 
-if (corsOrigins.Length == 0 && !app.Environment.IsDevelopment())
+if (corsOrigins.Length == 0 && !serveSpa && !app.Environment.IsDevelopment())
 {
     app.Logger.LogWarning("Cors:AllowedOrigins is empty: browsers on other origins (e.g. the web frontend) cannot call this API. Configure Cors__AllowedOrigins__0.");
 }
@@ -243,6 +252,17 @@ app.UseExceptionHandler(errorApp =>
             await context.Response.WriteAsJsonAsync(new
             {
                 errors = new { general = new[] { ExceptionMessageMapper.ToUserMessage(validationException) } }
+            });
+            return;
+        }
+
+        // Money columns are numeric(12,2): an amount of 10,000,000,000 or more is a client error, not a server fault.
+        if (exception is DbUpdateException { InnerException: Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.NumericValueOutOfRange } })
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                errors = new { general = new[] { "An amount is too large. Amounts must be below 10,000,000,000." } }
             });
             return;
         }
@@ -277,6 +297,24 @@ else
 {
     app.UseHsts();
     app.UseHttpsRedirection();
+}
+
+var spaStaticFileOptions = new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        // Vite emits content-hashed file names under /assets, so those can be cached forever; everything else
+        // (index.html in particular) must be revalidated so a new deploy is picked up immediately.
+        context.Context.Response.Headers.CacheControl =
+            context.Context.Request.Path.StartsWithSegments("/assets")
+                ? "public, max-age=31536000, immutable"
+                : "no-cache";
+    },
+};
+if (serveSpa)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles(spaStaticFileOptions);
 }
 
 app.UseAuthentication();
@@ -316,6 +354,14 @@ app.MapFeeStructureEndpoints();
 app.MapDashboardEndpoints();
 app.MapAuditLogEndpoints();
 app.MapUserEndpoints();
+
+if (serveSpa)
+{
+    // Unknown /api routes must stay JSON 404s instead of falling through to the React app.
+    app.Map("/api/{**rest}", () => Results.NotFound());
+    // Client-side routes (/students, /receipt/123, ...) are handled by React Router.
+    app.MapFallbackToFile("index.html", spaStaticFileOptions);
+}
 
 app.Run();
 

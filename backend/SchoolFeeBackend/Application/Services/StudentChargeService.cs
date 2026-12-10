@@ -34,7 +34,7 @@ public class StudentChargeService
             .ToDictionaryAsync(x => x.ChargeId, x => x.Total);
 
         // Due/paid/balance cover only charges due to date; upcoming months (and advance payments on them) are excluded.
-        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, _clock.TodayIso());
+        var (totalDue, balance) = FeeBalance.DueToDate(charges, appliedByCharge, _clock.Today);
         var totalPaid = totalDue - balance;
 
         var academicYear = charges.FirstOrDefault()?.AcademicYear;
@@ -64,6 +64,7 @@ public class StudentChargeService
         var payments = await _db.Payments
             .Where(p => p.StudentId == studentId)
             .OrderByDescending(p => p.PaymentDate)
+            .ThenByDescending(p => p.ReceiptNo)
             .Select(p => new PaymentDto(
                 p.Id,
                 p.SchoolId,
@@ -85,7 +86,33 @@ public class StudentChargeService
         return new StudentLedgerDto(charges, payments);
     }
 
-    public async Task<StudentCharge?> AddStudentChargeAsync(string studentId, StudentChargeCreateRequest request, TenantScope scope)
+    /// <summary>
+    /// Null when a charge request's dates are valid: dueDate is required and both dates are yyyy-MM-dd (date may be
+    /// blank), otherwise the field and its error.
+    /// </summary>
+    public static (string Field, string Error)? ValidateDates(string? dueDate, string? date)
+    {
+        if (!IsoDate.TryParse(dueDate, out _))
+        {
+            return ("dueDate", "dueDate must be a valid date (yyyy-MM-dd)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(date) && !IsoDate.TryParse(date, out _))
+        {
+            return ("date", "date must be a valid date (yyyy-MM-dd)");
+        }
+
+        return null;
+    }
+
+    private static DateOnly ParseDueDate(string? value)
+        => IsoDate.TryParse(value, out var date) ? date : throw new ValidationException("Due date must be a valid date (yyyy-MM-dd).");
+
+    private static DateOnly? ParseOptionalDate(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null
+            : IsoDate.TryParse(value, out var date) ? date : throw new ValidationException("Date must be a valid date (yyyy-MM-dd).");
+
+    public async Task<StudentCharge?> AddStudentChargeAsync(string studentId, StudentChargeCreateRequest request, TenantScope scope, string? changedBy = null)
     {
         var student = await _db.Students.FindAsync(studentId);
         if (student is null || !scope.CanAccess(student.SchoolId))
@@ -98,6 +125,9 @@ public class StudentChargeService
         {
             throw new ValidationException("Amount must be greater than zero.");
         }
+
+        var dueDate = ParseDueDate(request.DueDate);
+        var date = ParseOptionalDate(request.Date);
 
         var existingChargeType = await _db.ChargeTypes.FindAsync(request.ChargeTypeId);
         var academicYear = request.AcademicYear;
@@ -113,11 +143,11 @@ public class StudentChargeService
             StudentId = student.Id,
             ChargeTypeId = request.ChargeTypeId,
             ChargeTypeName = existingChargeType?.Name ?? request.ChargeTypeName,
-            Date = request.Date,
+            Date = date,
             Description = request.Description ?? request.Remarks,
             Remarks = request.Remarks,
             Amount = amount,
-            DueDate = NormalizeDate(request.DueDate),
+            DueDate = dueDate,
             AcademicYear = academicYear ?? string.Empty,
             Status = "Active",
         };
@@ -130,7 +160,7 @@ public class StudentChargeService
             RecordId = charge.Id,
             Field = "amount",
             NewValue = charge.Amount.ToString(),
-            ChangedBy = "system",
+            ChangedBy = ChangedByOrSystem(changedBy),
             ChangedAt = DateTime.UtcNow.ToString("o"),
             Reason = "Manual student charge added",
         });
@@ -139,7 +169,7 @@ public class StudentChargeService
         return charge;
     }
 
-    public async Task<StudentChargeDto?> UpdateStudentChargeAsync(string studentId, string chargeId, StudentChargeUpdateRequest request, TenantScope scope)
+    public async Task<StudentChargeDto?> UpdateStudentChargeAsync(string studentId, string chargeId, StudentChargeUpdateRequest request, TenantScope scope, string? changedBy = null)
     {
         var charge = await _db.StudentCharges.FindAsync(chargeId);
         if (charge is null || charge.StudentId != studentId || !scope.CanAccess(charge.SchoolId))
@@ -153,30 +183,57 @@ public class StudentChargeService
             throw new ValidationException("Amount must be greater than zero.");
         }
 
+        var dueDate = ParseDueDate(request.DueDate);
+        // Omitted (null) keeps the charge's date; blank clears it.
+        var date = request.Date is null ? charge.Date : ParseOptionalDate(request.Date);
+
+        // Under the payment lock: a payment allocating to this charge concurrently must not commit after the check
+        // below read "nothing paid yet", or the charge could be cut below what is already allocated to it.
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        await PaymentService.LockLedgerAsync(_db);
+
         var allocatedAmount = await GetActiveAllocatedAmountAsync(charge.Id);
         if (amount < allocatedAmount)
         {
             throw new ValidationException($"Amount cannot be lower than the {allocatedAmount} already paid against this charge.");
         }
 
-        charge.Date = request.Date ?? charge.Date;
+        var oldAmount = charge.Amount;
+        var oldDueDate = charge.DueDate;
+        charge.Date = date;
         charge.Description = request.Description ?? charge.Description;
         charge.Remarks = request.Remarks ?? charge.Remarks;
         charge.Amount = amount;
-        charge.DueDate = NormalizeDate(request.DueDate);
+        charge.DueDate = dueDate;
+
+        // Changing what a family owes is a financial change and is audited like charge creation and payments.
+        if (oldAmount != charge.Amount)
+        {
+            _db.AuditLogEntries.Add(NewChargeAudit(charge, "amount", FormatAmount(oldAmount), FormatAmount(charge.Amount), changedBy, "Student charge updated"));
+        }
+
+        if (oldDueDate != charge.DueDate)
+        {
+            _db.AuditLogEntries.Add(NewChargeAudit(charge, "due_date", IsoDate.ToText(oldDueDate), IsoDate.ToText(charge.DueDate), changedBy, "Student charge updated"));
+        }
 
         await _db.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         return new StudentChargeDto(charge.Id, charge.SchoolId, charge.StudentId, charge.ChargeTypeId, charge.ChargeTypeName, charge.Date, charge.Description, charge.Remarks, charge.Amount, charge.DueDate, charge.AcademicYear, charge.Status);
     }
 
-    public async Task<bool> DeleteStudentChargeAsync(string studentId, string chargeId, TenantScope scope)
+    public async Task<bool> DeleteStudentChargeAsync(string studentId, string chargeId, TenantScope scope, string? changedBy = null)
     {
         var charge = await _db.StudentCharges.FindAsync(chargeId);
         if (charge is null || charge.StudentId != studentId || !scope.CanAccess(charge.SchoolId))
         {
             return false;
         }
+
+        // Same lock as payment creation, so a payment being allocated to this charge is seen by the checks below.
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        await PaymentService.LockLedgerAsync(_db);
 
         // Removing a charge that active payments were allocated to would leave those allocations counted as paid
         // against nothing, understating the student's balance.
@@ -193,7 +250,9 @@ public class StudentChargeService
         }
 
         _db.StudentCharges.Remove(charge);
+        _db.AuditLogEntries.Add(NewChargeAudit(charge, "amount", FormatAmount(charge.Amount), null, changedBy, $"Student charge deleted ({charge.ChargeTypeName}, due {IsoDate.ToText(charge.DueDate)})"));
         await _db.SaveChangesAsync();
+        await transaction.CommitAsync();
         return true;
     }
 
@@ -222,14 +281,17 @@ public class StudentChargeService
 
         // Idempotency: a student already holding an active tuition charge for the same calendar month is skipped,
         // regardless of how the academic year text was written ("2026-27" vs "2026-2027") or the exact due day.
+        // Two runs at once (e.g. a double-clicked Generate) must not both see the month as missing, so the check and
+        // the insert run under the ledger lock.
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        await PaymentService.LockLedgerAsync(_db);
         var studentIds = students.Select(s => s.Id).ToList();
         var existingTuitionMonths = (await _db.StudentCharges
             .Where(c => c.ChargeTypeId == "ct-tuition" && c.Status == "Active" && studentIds.Contains(c.StudentId))
             .Select(c => new { c.StudentId, c.DueDate })
             .ToListAsync())
-            .Where(c => c.DueDate != null && c.DueDate.Length >= 7)
-            .Select(c => $"{c.StudentId}|{c.DueDate[..7]}")
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(c => (c.StudentId, c.DueDate.Year, c.DueDate.Month))
+            .ToHashSet();
 
         var charges = new List<StudentCharge>();
         var skippedMissingFeeStructure = 0;
@@ -240,9 +302,8 @@ public class StudentChargeService
             var startMonth = startMonthBySchool.TryGetValue(student.SchoolId, out var schoolStartMonth) && schoolStartMonth is >= 1 and <= 12 ? schoolStartMonth : 4;
             var academicStart = GetAcademicYearStartDateFromText(request.AcademicYear, startMonth);
             var dueDate = GetDueDate(academicStart, request.MonthIndex);
-            var dueDateText = dueDate.ToString("yyyy-MM-dd");
 
-            if (existingTuitionMonths.Contains($"{student.Id}|{dueDate:yyyy-MM}"))
+            if (existingTuitionMonths.Contains((student.Id, dueDate.Year, dueDate.Month)))
             {
                 skippedAlreadyExists++;
                 continue;
@@ -261,9 +322,9 @@ public class StudentChargeService
                 StudentId = student.Id,
                 ChargeTypeId = "ct-tuition",
                 ChargeTypeName = "Tuition",
-                Description = $"Tuition — {dueDate:yyyy-MM}",
+                Description = $"Tuition — {IsoDate.MonthKey(dueDate)}",
                 Amount = Money.Round(feeStructure.MonthlyTuitionFee),
-                DueDate = dueDateText,
+                DueDate = dueDate,
                 AcademicYear = request.AcademicYear,
                 Status = "Active",
             });
@@ -275,10 +336,11 @@ public class StudentChargeService
             await _db.SaveChangesAsync();
         }
 
+        await transaction.CommitAsync();
         return new BulkMonthlyTuitionResponse(charges.Count, skippedMissingFeeStructure, skippedAlreadyExists);
     }
 
-    private DateTime GetAcademicYearStartDateFromText(string academicYear, int startMonth)
+    private DateOnly GetAcademicYearStartDateFromText(string academicYear, int startMonth)
     {
         if (string.IsNullOrWhiteSpace(academicYear))
         {
@@ -288,11 +350,28 @@ public class StudentChargeService
         var parts = academicYear.Split('-', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length >= 1 && int.TryParse(parts[0], out var year) && year is >= 1900 and <= 9000)
         {
-            return new DateTime(year, startMonth, 1);
+            return new DateOnly(year, startMonth, 1);
         }
 
         return GetAcademicYearStartDate(_clock.Today, startMonth);
     }
+
+    private static string ChangedByOrSystem(string? changedBy) => string.IsNullOrWhiteSpace(changedBy) ? "system" : changedBy;
+
+    private static string FormatAmount(decimal amount) => amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static AuditLogEntry NewChargeAudit(StudentCharge charge, string field, string? oldValue, string? newValue, string? changedBy, string reason) => new()
+    {
+        SchoolId = charge.SchoolId,
+        TableName = "student_charges",
+        RecordId = charge.Id,
+        Field = field,
+        OldValue = oldValue,
+        NewValue = newValue,
+        ChangedBy = ChangedByOrSystem(changedBy),
+        ChangedAt = DateTime.UtcNow.ToString("o"),
+        Reason = reason,
+    };
 
     private Task<decimal> GetActiveAllocatedAmountAsync(string chargeId)
         => _db.Payments
@@ -301,20 +380,16 @@ public class StudentChargeService
             .Where(a => a.StudentChargeId == chargeId)
             .SumAsync(a => a.AmountApplied);
 
-    // Due dates are compared/sorted as text (allocation order, month grouping, idempotency), so store them as yyyy-MM-dd.
-    private static string NormalizeDate(string value)
-        => DateTime.TryParse(value, out var parsed) ? parsed.ToString("yyyy-MM-dd") : value;
-
-    private static DateTime GetAcademicYearStartDate(DateTime now, int startMonth)
+    private static DateOnly GetAcademicYearStartDate(DateOnly today, int startMonth)
     {
-        var year = now.Month < startMonth ? now.Year - 1 : now.Year;
-        return new DateTime(year, startMonth, 1);
+        var year = today.Month < startMonth ? today.Year - 1 : today.Year;
+        return new DateOnly(year, startMonth, 1);
     }
 
-    private static DateTime GetDueDate(DateTime academicStart, int monthIndex, int day = 5)
+    private static DateOnly GetDueDate(DateOnly academicStart, int monthIndex, int day = 5)
     {
         var month = academicStart.AddMonths(monthIndex - 1);
         var dayInMonth = Math.Min(day, DateTime.DaysInMonth(month.Year, month.Month));
-        return new DateTime(month.Year, month.Month, dayInMonth);
+        return new DateOnly(month.Year, month.Month, dayInMonth);
     }
 }

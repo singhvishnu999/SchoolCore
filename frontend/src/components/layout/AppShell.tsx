@@ -6,6 +6,7 @@ import { Topbar } from './Topbar'
 const titleByPath: Record<string, string> = {
   '/': 'Executive Dashboard',
   '/students': 'Student Directory',
+  '/students/import': 'Import Students',
   '/transport-fees': 'Transport Fees',
   '/fee-structures': 'Fee Structures',
   '/collect-fee': 'Collect Fee',

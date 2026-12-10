@@ -146,7 +146,7 @@ public class AuthPasswordTests
         var userId = Guid.NewGuid().ToString();
         await _factory.WithDbAsync(async db =>
         {
-            db.Schools.Add(new School { Id = schoolId, Name = "Other School", CurrentAcademicYear = "2026-27" });
+            db.Schools.Add(new School { Id = schoolId, Name = "Other School", CurrentAcademicYear = "2026-27", ReceiptPrefix = UniqueReceiptPrefix() });
             db.AppUsers.Add(new AppUser { Id = userId, Username = $"other.{Guid.NewGuid():N}"[..20], Role = "Staff", SchoolId = schoolId, Password = "x" });
             await db.SaveChangesAsync();
         });

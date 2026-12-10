@@ -23,6 +23,7 @@ public class SchoolFeeContext : DbContext
     public DbSet<AppUser> AppUsers => Set<AppUser>();
     public DbSet<StudentDuplicateLog> StudentDuplicateLogs => Set<StudentDuplicateLog>();
     public DbSet<RevokedToken> RevokedTokens => Set<RevokedToken>();
+    public DbSet<ReceiptCounter> ReceiptCounters => Set<ReceiptCounter>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -116,5 +117,27 @@ public class SchoolFeeContext : DbContext
         // Diagnostic log only: deliberately no foreign keys, so it can never cascade into students or financial data.
         builder.Entity<StudentDuplicateLog>().HasIndex(x => new { x.SchoolId, x.AdmissionNo });
 
+        // Money is rupees with paise: numeric(12,2) (up to 9,999,999,999.99). Services round with Money.Round before
+        // saving, so the column never has to round a value itself.
+        builder.Entity<StudentCharge>().Property(x => x.Amount).HasPrecision(12, 2);
+        builder.Entity<Payment>().Property(x => x.AmountReceived).HasPrecision(12, 2);
+        builder.Entity<Payment>().Property(x => x.ConcessionGiven).HasPrecision(12, 2);
+        builder.Entity<PaymentAllocation>().Property(x => x.AmountApplied).HasPrecision(12, 2);
+        builder.Entity<FeeStructure>().Property(x => x.MonthlyTuitionFee).HasPrecision(12, 2);
+        builder.Entity<TransportFee>().Property(x => x.MonthlyFee).HasPrecision(12, 2);
+        builder.Entity<ChargeRule>().Property(x => x.Amount).HasPrecision(12, 2);
+        builder.Entity<Student>().Property(x => x.AdmissionFee).HasPrecision(12, 2);
+
+        // Receipts: each school numbers its own receipts "{ReceiptPrefix}-{number:D5}" from its ReceiptCounters row.
+        builder.Entity<School>().Property(x => x.ReceiptPrefix).IsRequired();
+        builder.Entity<School>().HasIndex(x => x.ReceiptPrefix).IsUnique();
+        builder.Entity<School>().ToTable(t => t.HasCheckConstraint("CK_Schools_ReceiptPrefix", "\"ReceiptPrefix\" ~ '^[A-Z0-9]{2,6}$'"));
+        builder.Entity<ReceiptCounter>().HasKey(x => x.SchoolId);
+        builder.Entity<ReceiptCounter>()
+            .HasOne<School>()
+            .WithMany()
+            .HasForeignKey(x => x.SchoolId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Payment>().HasIndex(x => new { x.SchoolId, x.ReceiptNo }).IsUnique();
     }
 }

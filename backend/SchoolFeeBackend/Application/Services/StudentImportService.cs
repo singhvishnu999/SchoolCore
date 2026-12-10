@@ -22,6 +22,7 @@ public class StudentImportService
 
     private const long MaxFileSizeBytes = 10 * 1024 * 1024;
     private const int MaxDataRows = 5000;
+    private static readonly string[] AllowedStatuses = { "Active", "Left", "Alumni" };
 
     /// <summary>
     /// Validates every row first (required fields, class, duplicates within the file and against the school's existing
@@ -113,7 +114,7 @@ public class StudentImportService
                     {
                         headerMap["Class"] = colIndex;
                     }
-                    else if (NormalizeHeader(rawValue) == NormalizeHeader("Transport (Yes/No)") && !headerMap.ContainsKey("TransportOpted"))
+                    else if (ContainsHeader(normalizedValue, new[] { "Transport (Yes/No)", "Transport", "Transport Opted", "TransportOpted" }) && !headerMap.ContainsKey("TransportOpted"))
                     {
                         headerMap["TransportOpted"] = colIndex;
                     }
@@ -174,6 +175,14 @@ public class StudentImportService
         var schoolClasses = await _db.ClassRooms
             .AsNoTracking()
             .Where(c => c.SchoolId == schoolId)
+            .ToListAsync();
+
+        // Transport areas are matched like class names (trimmed, case-insensitive) and stored with the fee list's
+        // spelling, because charge generation looks the area up exactly: an unmatched area silently got no transport fee.
+        var transportAreas = await _db.TransportFees
+            .AsNoTracking()
+            .Where(t => t.SchoolId == schoolId)
+            .Select(t => t.Area)
             .ToListAsync();
 
         // Loaded once for the whole file (not per row): duplicate checks and charge generation inputs.
@@ -271,7 +280,15 @@ public class StudentImportService
                         continue;
                     }
 
-                    var status = string.IsNullOrWhiteSpace(statusText) ? "Active" : statusText;
+                    // Stored in the exact spelling the app filters on ("active" was saved as-is and then missing from
+                    // the Active student list, dashboards and bulk tuition).
+                    var status = string.IsNullOrWhiteSpace(statusText) ? "Active" : AllowedStatuses.FirstOrDefault(s => string.Equals(s, statusText, StringComparison.OrdinalIgnoreCase));
+                    if (status is null)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Status '{statusText}' is not valid. Use {string.Join(", ", AllowedStatuses)}");
+                        continue;
+                    }
 
                     if (!admissionNo.HasValue || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(className))
                     {
@@ -289,9 +306,44 @@ public class StudentImportService
                         continue;
                     }
 
+                    // Same limits as the student form, so an imported student can be edited and saved later.
+                    if (name.Length is < 2 or > 200)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Name must be between 2 and 200 characters");
+                        continue;
+                    }
+
+                    if (contactNo is { Length: > 20 })
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Contact No must be at most 20 characters");
+                        continue;
+                    }
+
                     var transportOpted = transportOptedString?.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase) == true
                         || transportOptedString?.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) == true
                         || transportOptedString?.Trim().Equals("1", StringComparison.OrdinalIgnoreCase) == true;
+
+                    if (transportOpted)
+                    {
+                        if (string.IsNullOrWhiteSpace(transportArea))
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Transport area is required when transport is Yes");
+                            continue;
+                        }
+
+                        var matchedArea = transportAreas.FirstOrDefault(a => string.Equals(a?.Trim(), transportArea.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (matchedArea is null)
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Transport area '{transportArea}' not found in the school's transport fees");
+                            continue;
+                        }
+
+                        transportArea = matchedArea;
+                    }
 
                     var normalizedClassName = className.Trim();
                     var classRoom = schoolClasses.FirstOrDefault(c => string.Equals(c.Id, normalizedClassName, StringComparison.OrdinalIgnoreCase))

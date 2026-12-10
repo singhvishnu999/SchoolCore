@@ -39,6 +39,7 @@ function SchoolsContent() {
   const [academicYearStartMonth, setAcademicYearStartMonth] = useState(4)
   const [currentAcademicYear, setCurrentAcademicYear] = useState('')
   const [status, setStatus] = useState<'Active' | 'Suspended'>('Active')
+  const [receiptPrefix, setReceiptPrefix] = useState('')
 
   const { data: allSchools, isLoading } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list })
   // The API returns only the Admin's own school; never render another one even if it didn't.
@@ -76,6 +77,7 @@ function SchoolsContent() {
     setAcademicYearStartMonth(4)
     setCurrentAcademicYear('')
     setStatus('Active')
+    setReceiptPrefix('')
   }
 
   const createMutation = useMutation({
@@ -91,6 +93,8 @@ function SchoolsContent() {
       academicYearStartMonth,
       currentAcademicYear,
       status,
+      // Blank: the server uses the school's initials.
+      receiptPrefix: receiptPrefix.trim() || undefined,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['schools'] })
@@ -114,6 +118,8 @@ function SchoolsContent() {
         academicYearStartMonth,
         currentAcademicYear,
         status,
+        // Only a SuperAdmin changes the receipt prefix; an Admin's update leaves it out (unchanged).
+        receiptPrefix: superAdmin ? receiptPrefix.trim() || undefined : undefined,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['schools'] })
@@ -138,6 +144,7 @@ function SchoolsContent() {
     setAcademicYearStartMonth(school.academicYearStartMonth)
     setCurrentAcademicYear(school.currentAcademicYear)
     setStatus(school.status)
+    setReceiptPrefix(school.receiptPrefix ?? '')
   }
 
   const [className, setClassName] = useState('')
@@ -198,8 +205,8 @@ function SchoolsContent() {
   const deleteSchoolMutation = useMutation({
     mutationFn: (id: string) => schoolsApi.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['schools'] })
-      queryClient.invalidateQueries({ queryKey: ['classes'] })
+      // The school's students, charges, payments, users, fees and rules are gone too: refresh every cached list.
+      queryClient.invalidateQueries()
       setSchoolMessage('School deleted successfully.')
     },
     onError: (err: unknown) => {
@@ -346,6 +353,26 @@ function SchoolsContent() {
               <p className="text-sm text-ledger-ink">{status}</p>
             </div>
           )}
+          {superAdmin ? (
+            <div>
+              <label htmlFor="school-receipt-prefix" className="field-label">Receipt Prefix</label>
+              <input
+                id="school-receipt-prefix"
+                className="field-input"
+                value={receiptPrefix}
+                maxLength={6}
+                onChange={(e) => setReceiptPrefix(e.target.value.toUpperCase())}
+                placeholder={editingId ? 'e.g. RPS' : 'Blank: initials of the name'}
+              />
+              <p className="mt-1 text-xs text-ledger-muted">2–6 letters or digits, unique per school. Receipts are numbered {receiptPrefix.trim() || 'PREFIX'}-00001, -00002, …</p>
+            </div>
+          ) : (
+            <div>
+              {/* Receipt numbering is set by a SuperAdmin; the Admin's update leaves it unchanged. */}
+              <span className="field-label">Receipt Prefix</span>
+              <p className="text-sm text-ledger-ink" data-testid="receipt-prefix-readonly">{receiptPrefix || '—'}</p>
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <button type="submit" disabled={!name || isSaving || (!editingId && !superAdmin)} className="btn-gold">
               {isSaving ? 'Saving…' : editingId ? 'Update School' : 'Add School'}
@@ -373,6 +400,7 @@ function SchoolsContent() {
                   <th>Principal</th>
                   <th>Start Month</th>
                   <th>Academic Year</th>
+                  <th>Receipt Prefix</th>
                   <th>Status</th>
                   <th></th>
                 </tr>
@@ -387,6 +415,7 @@ function SchoolsContent() {
                       <td>{school.principalName ?? '—'}</td>
                       <td>{school.academicYearStartMonth}</td>
                       <td>{school.currentAcademicYear}</td>
+                      <td>{school.receiptPrefix ?? '—'}</td>
                       <td>{school.status}</td>
                       <td className="text-right">
                         <div className="flex justify-end gap-3">

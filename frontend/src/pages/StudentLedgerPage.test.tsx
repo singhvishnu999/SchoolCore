@@ -74,4 +74,54 @@ describe('StudentLedgerPage', () => {
     expect(vi.mocked(chargeRulesApi.create).mock.calls[0][0]).toMatchObject({ schoolId: undefined, academicYear: '2026-27' })
     expect(vi.mocked(studentsApi.addCharge).mock.calls[0][1]).toMatchObject({ academicYear: '2026-27' })
   })
+
+  it('SuperAdmin: editing a student offers only the classes and routes of that student’s school', async () => {
+    vi.mocked(studentsApi.classes).mockResolvedValue([
+      { id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 },
+      { id: 'c1-other', schoolId: 'school-2', name: 'Class 1 (Hill Top)', sortOrder: 1 },
+    ])
+    vi.mocked(transportFeesApi.list).mockResolvedValue([
+      { id: 't1', schoolId: 'school-1', area: 'Sasaram Town', monthlyFee: 400 },
+      { id: 't2', schoolId: 'school-2', area: 'Hill Road', monthlyFee: 500 },
+    ])
+    vi.mocked(studentsApi.get).mockResolvedValue({ ...student, transportOpted: true, transportArea: 'Sasaram Town' })
+    renderLedger('SuperAdmin')
+    const user = userEvent.setup()
+    await screen.findByText('Aarav Kumar')
+
+    await user.click(screen.getByRole('button', { name: 'Edit Student' }))
+
+    expect(screen.getByRole('option', { name: 'Class 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Class 1 (Hill Top)' })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Sasaram Town' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Hill Road' })).not.toBeInTheDocument()
+  })
+
+  it('Staff: adding a charge offers no class-wide charge rule (Admin only)', async () => {
+    renderLedger('Staff')
+    const user = userEvent.setup()
+    await screen.findByText('Aarav Kumar')
+
+    await user.click(screen.getByRole('button', { name: '+ Add Charge' }))
+
+    expect(screen.getByRole('button', { name: 'Add Charge' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Also create class-wide charge rule')).not.toBeInTheDocument()
+  })
+
+  it('saving the student refreshes the student list and dashboards too', async () => {
+    vi.mocked(studentsApi.update).mockResolvedValue(student)
+    vi.mocked(studentsApi.classes).mockResolvedValue([{ id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 }])
+    const { queryClient } = renderLedger('Admin')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const user = userEvent.setup()
+    await screen.findByText('Aarav Kumar')
+
+    await user.click(screen.getByRole('button', { name: 'Edit Student' }))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(studentsApi.update).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['students'] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['student', 'stu-1'] })
+  })
 })

@@ -1,0 +1,152 @@
+# SchoolCore ko free mein deploy karna (Render + Neon)
+
+Is guide se app bina koi paisa diye online chal jayega:
+
+| Kya | Kahan | Free limit (Dec 2026) |
+|---|---|---|
+| App (backend + frontend ek saath, Docker) | [Render](https://render.com) free web service | 750 ghante/mahina, 15 min idle par so jaata hai |
+| Database (PostgreSQL) | [Neon](https://neon.com) free plan | 1 GB storage, 100 compute-hours/mahina |
+| Tests, deploy, backup | GitHub Actions | Public repo ke liye free |
+
+> Free plans badalte rehte hain. Sign up karte waqt ek baar unki pricing page check kar lena.
+
+Kul time: lagbhag 30–45 minute (pehli baar).
+
+---
+
+## Step 0 — Code `main` branch par laao
+
+Deploy sirf `main` branch se hoga, aur tabhi hoga jab saare tests pass hon.
+
+1. GitHub par repo kholo → **Pull requests** → **New pull request** → base: `main`, compare: `feature` → **Create pull request**.
+2. Saare checks green hone do, phir **Merge pull request**.
+
+---
+
+## Step 1 — Database banao (Neon)
+
+1. <https://neon.com> par **Sign up** → "Continue with GitHub".
+2. **Create project**:
+   - Project name: `schoolcore`
+   - Postgres version: **17**
+   - Region: **AWS Asia Pacific (Singapore)** — India ke sabse paas.
+3. Project ke **Dashboard → Connect** par jao:
+   - **Connection pooling** wala toggle **OFF** karo (direct connection chahiye).
+   - Connection string copy karo. Kuch aisa dikhega:
+     `postgresql://neondb_owner:xxxxxxxx@ep-xxxx-xxxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`
+4. Ise kahin safe jagah (notepad) mein rakh lo. **Ye password hai — kisi ko mat bhejna, GitHub par commit mat karna.**
+
+---
+
+## Step 2 — App deploy karo (Render)
+
+1. <https://render.com> par **Sign up** → "GitHub" se.
+2. **New + → Web Service** → apni repo `SchoolCore` choose karo (pehli baar GitHub access dena padega).
+3. Settings:
+   - **Name:** `schoolcore` (URL banega `https://schoolcore.onrender.com`; naam pehle se liya ho to kuch aur rakho)
+   - **Region:** Singapore
+   - **Branch:** `main`
+   - **Language / Runtime:** **Docker** (Dockerfile repo ke root mein hai, Render khud pakad lega)
+   - **Instance Type:** **Free**
+4. **Environment Variables** mein ye daalo (Add Environment Variable):
+
+   | Key | Value |
+   |---|---|
+   | `ConnectionStrings__DefaultConnection` | Step 1 wala Neon connection string |
+   | `Jwt__Key` | "Generate" button dabao (ya kam se kam 40 random characters) |
+   | `ReverseProxy__Enabled` | `true` |
+   | `Bootstrap__SuperAdminUsername` | apna admin username, jaise `owner` |
+   | `Bootstrap__SuperAdminPassword` | strong password: 8+ characters, ek capital, ek small letter, ek number |
+
+5. **Advanced** mein:
+   - **Health Check Path:** `/api/health`
+   - **Auto-Deploy:** **Off** (deploy GitHub se tests pass hone ke baad hoga — Step 4)
+6. **Create Web Service**. Pehli build 5–10 minute legi. Logs mein `Created bootstrap SuperAdmin` dikhe to samjho ho gaya.
+7. Upar diya URL kholo (`https://<naam>.onrender.com`) → login page aana chahiye.
+
+---
+
+## Step 3 — Pehla login aur safai
+
+1. Bootstrap username/password se login karo.
+2. Upar right menu → **Change password** → naya password rakho.
+3. Render → service → **Environment** → `Bootstrap__SuperAdminPassword` **delete** karo → Save. (Ab ye kabhi kaam nahi aayega; user pehle se bana hua hai.)
+4. App mein:
+   - **Schools** → apna school banao (naam, academic year, start month).
+   - School ke andar classes banao.
+   - **Users** → school ka Admin aur Staff banao.
+   - Fee structures, transport fees, charge rules set karo, phir students add/import karo.
+
+---
+
+## Step 4 — Automatic deploy (sirf tests pass hone par)
+
+1. Render → service → **Settings → Deploy Hook** → URL copy karo.
+2. GitHub repo → **Settings → Secrets and variables → Actions → Secrets → New repository secret**:
+   - Name: `RENDER_DEPLOY_HOOK_URL`, Value: copy kiya URL.
+
+Ab har baar `main` par push/merge hoga → GitHub tests + Docker check chalayega → sab pass hua tabhi Render par naya version jayega. Koi test fail hua to deploy nahi hoga.
+
+---
+
+## Step 5 — App ko school time mein jagaaye rakho (optional, recommended)
+
+Free Render app 15 minute koi use na kare to so jaata hai, aur agli baar khulne mein ~1 minute lagta hai.
+
+1. GitHub repo → **Settings → Secrets and variables → Actions → Variables → New repository variable**:
+   - Name: `APP_URL`, Value: `https://<naam>.onrender.com`
+2. Bas. Workflow **Keep app awake** subah ~6:30 se raat ~8:30 (IST), Mon–Sat, har 10 minute app ko ping karega.
+   Ye sirf `/api/health` call karta hai jo database ko nahi chhuta, isliye Neon ka free compute bachta hai.
+
+> GitHub kabhi-kabhi scheduled runs late chalata hai, aur 60 din repo mein koi activity na ho to band kar deta hai.
+> Alternative: <https://cron-job.org> (free) par `https://<naam>.onrender.com/api/health` ka har 10 minute ka job bana do.
+
+---
+
+## Step 6 — Weekly backup (zaroor karo)
+
+Repo public hai, isliye backup **encrypt** hoke save hota hai.
+
+1. GitHub → **Settings → Secrets and variables → Actions → Secrets**, do secrets banao:
+   - `BACKUP_DATABASE_URL` = Neon connection string (Step 1 wala)
+   - `BACKUP_PASSPHRASE` = ek lamba password (jaise 5–6 words ka sentence). **Isko kahin likh ke safe rakho — iske bina backup kabhi restore nahi hoga.**
+2. GitHub → **Actions → Database backup → Run workflow** → ek baar haath se chala ke dekho ki green ho.
+3. Har Monday subah ~2 baje (IST) automatic backup banega, 90 din tak rakha jaayega (Actions → us run → Artifacts).
+
+### Backup se restore kaise karein
+
+Apne computer par (PostgreSQL 17 tools aur gpg installed hon):
+
+```bash
+# 1. GitHub Actions se .dump.gpg file download karo (zip mein aati hai, unzip karo)
+gpg --decrypt schoolcore-2026-12-07.dump.gpg > schoolcore.dump      # passphrase maangega
+
+# 2. Database mein wapas daalo (ye maujooda data ko backup wale data se badal dega!)
+pg_restore --clean --if-exists --no-owner --no-privileges \
+  -d "postgresql://...neon connection string..." schoolcore.dump
+```
+
+Restore se pehle Neon mein ek naya branch/database bana ke wahan try karna safe hai.
+
+---
+
+## Free plan ki limits — kab paisa lagana padega
+
+- **Pehli request slow:** app so gaya ho to ~1 minute. Step 5 se school time mein ye nahi hoga.
+- **Render free bandwidth** kam hai (reports ke hisaab se 5 GB/mahina). Ek school ke liye kaafi hai.
+- **Neon 1 GB storage:** ek school ke kai saal ke data ke liye kaafi. Bharne lage to Neon paid plan ya purana audit log saaf karna.
+- Render khud kehta hai free plan production ke liye nahi hai — koi uptime guarantee nahi.
+  Jab school paise dene lage: Render ka paid instance (~$7/mahina se) le lo — sone wala problem khatam.
+
+---
+
+## Problem aaye to
+
+| Dikkat | Kya karein |
+|---|---|
+| Render build fail | Render → Logs dekho. Pehle GitHub Actions mein "Docker image build + smoke test" green hai ya nahi check karo. |
+| `A database connection string is required` | `ConnectionStrings__DefaultConnection` variable galat/khali hai. |
+| `A JWT signing key is required` / `must be at least 32 bytes long` | `Jwt__Key` set karo aur lamba rakho ("Generate" button). |
+| Login ke baad turant logout / login nahi hota | URL `https://` se kholo; `ReverseProxy__Enabled=true` set hai check karo. |
+| Login "Too many failed login attempts" | 10 minute ruko (galat password ki suraksha). |
+| Pehla admin nahi bana | Logs mein `Bootstrap` warning padho — password rules (8+ chars, capital, small, number) poore karo, phir service **Manual Deploy → Restart**. Ye sirf tab chalta hai jab database mein koi user na ho. |

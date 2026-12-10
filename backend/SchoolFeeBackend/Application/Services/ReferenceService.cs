@@ -17,20 +17,40 @@ public class ReferenceService
     // Only a SuperAdmin may list every school; Admin and Staff only see their own school.
     public Task<List<SchoolDto>> GetSchoolsAsync(TenantScope scope)
         => scope.ApplySchool(_db.Schools, s => s.Id)
-            .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status))
+            .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status, s.ReceiptPrefix))
             .ToListAsync();
 
     /// <summary>One school, or null when it does not exist or is outside the caller's scope.</summary>
     public Task<SchoolDto?> GetSchoolAsync(string id, TenantScope scope)
         => scope.ApplySchool(_db.Schools, s => s.Id)
             .Where(s => s.Id == id)
-            .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status))
+            .Select(s => new SchoolDto(s.Id, s.Name, s.Address, s.DirectorName, s.DirectorPhone, s.PrincipalName, s.PrincipalPhone, s.Location, s.Email, s.AcademicYearStartMonth, s.CurrentAcademicYear, s.Status, s.ReceiptPrefix))
             .FirstOrDefaultAsync();
 
+    private static SchoolDto ToDto(School school) => new(school.Id, school.Name, school.Address, school.DirectorName, school.DirectorPhone, school.PrincipalName, school.PrincipalPhone, school.Location, school.Email, school.AcademicYearStartMonth, school.CurrentAcademicYear, school.Status, school.ReceiptPrefix);
+
+    /// <summary>
+    /// Creates a school. A blank receipt prefix gets the default (<see cref="ReceiptPrefixes.DefaultFor"/>, with a digit
+    /// appended while another school holds it); an explicit one must be valid (callers validate the format) and free.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The requested receipt prefix is used by another school.</exception>
     public async Task<SchoolDto> CreateSchoolAsync(SchoolCreateRequest request)
     {
+        string receiptPrefix;
+        if (string.IsNullOrWhiteSpace(request.ReceiptPrefix))
+        {
+            var taken = (await _db.Schools.Select(s => s.ReceiptPrefix).ToListAsync()).ToHashSet(StringComparer.Ordinal);
+            receiptPrefix = ReceiptPrefixes.FirstFree(ReceiptPrefixes.DefaultFor(request.Name), taken);
+        }
+        else
+        {
+            receiptPrefix = ReceiptPrefixes.Normalize(request.ReceiptPrefix);
+            await EnsureReceiptPrefixIsFreeAsync(receiptPrefix, null);
+        }
+
         var school = new School
         {
+            ReceiptPrefix = receiptPrefix,
             Name = request.Name,
             Address = request.Address,
             DirectorName = request.DirectorName,
@@ -40,20 +60,53 @@ public class ReferenceService
             Location = request.Location,
             Email = request.Email,
             AcademicYearStartMonth = request.AcademicYearStartMonth,
-            CurrentAcademicYear = request.CurrentAcademicYear,
+            CurrentAcademicYear = request.CurrentAcademicYear.Trim(),
             Status = request.Status,
         };
 
         _db.Schools.Add(school);
-        await _db.SaveChangesAsync();
-        return new SchoolDto(school.Id, school.Name, school.Address, school.DirectorName, school.DirectorPhone, school.PrincipalName, school.PrincipalPhone, school.Location, school.Email, school.AcademicYearStartMonth, school.CurrentAcademicYear, school.Status);
+        await SaveSchoolAsync();
+        return ToDto(school);
+    }
+
+    private async Task EnsureReceiptPrefixIsFreeAsync(string receiptPrefix, string? exceptSchoolId)
+    {
+        if (await _db.Schools.AnyAsync(s => s.ReceiptPrefix == receiptPrefix && s.Id != exceptSchoolId))
+        {
+            throw new InvalidOperationException($"Receipt prefix '{receiptPrefix}' is already used by another school.");
+        }
+    }
+
+    // Two concurrent saves can both pass the check above; the unique index then decides and the loser gets a conflict.
+    private async Task SaveSchoolAsync()
+    {
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            throw new InvalidOperationException("This receipt prefix is already used by another school.", ex);
+        }
     }
 
     /// <returns>The updated school, or null when it does not exist or is outside the caller's scope (callers check the role).</returns>
+    /// <remarks>A null/blank receipt prefix keeps the current one; whether the caller may change it is checked by the endpoint.</remarks>
+    /// <exception cref="InvalidOperationException">The requested receipt prefix is used by another school.</exception>
     public async Task<SchoolDto?> UpdateSchoolAsync(string id, SchoolUpdateRequest request, TenantScope scope)
     {
         var school = await _db.Schools.FindAsync(id);
         if (school is null || !scope.CanAccess(school.Id)) return null;
+
+        if (!string.IsNullOrWhiteSpace(request.ReceiptPrefix))
+        {
+            var receiptPrefix = ReceiptPrefixes.Normalize(request.ReceiptPrefix);
+            if (receiptPrefix != school.ReceiptPrefix)
+            {
+                await EnsureReceiptPrefixIsFreeAsync(receiptPrefix, school.Id);
+                school.ReceiptPrefix = receiptPrefix;
+            }
+        }
 
         school.Name = request.Name;
         school.Address = request.Address;
@@ -64,11 +117,33 @@ public class ReferenceService
         school.Location = request.Location;
         school.Email = request.Email;
         school.AcademicYearStartMonth = request.AcademicYearStartMonth;
-        school.CurrentAcademicYear = request.CurrentAcademicYear;
+        school.CurrentAcademicYear = request.CurrentAcademicYear.Trim();
         school.Status = request.Status;
 
-        await _db.SaveChangesAsync();
-        return new SchoolDto(school.Id, school.Name, school.Address, school.DirectorName, school.DirectorPhone, school.PrincipalName, school.PrincipalPhone, school.Location, school.Email, school.AcademicYearStartMonth, school.CurrentAcademicYear, school.Status);
+        await SaveSchoolAsync();
+        return ToDto(school);
+    }
+
+    /// <summary>
+    /// Null when the academic year is "YYYY-YY" or "YYYY-YYYY" for two consecutive years (e.g. 2026-27, 2026-2027),
+    /// otherwise the error. Charge generation reads the first year and charge rules match the text exactly, so anything
+    /// else silently generated charges for the wrong year or skipped the school's charge rules.
+    /// </summary>
+    public static string? ValidateAcademicYear(string? value)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(value?.Trim() ?? string.Empty, @"^(\d{4})-(\d{2}|\d{4})$");
+        if (match.Success)
+        {
+            var start = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var end = match.Groups[2].Value;
+            var expected = end.Length == 2 ? ((start + 1) % 100).ToString("00", System.Globalization.CultureInfo.InvariantCulture) : (start + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (start >= 1900 && end == expected)
+            {
+                return null;
+            }
+        }
+
+        return "Academic year must be two consecutive years, e.g. 2026-27 or 2026-2027.";
     }
 
     public Task<List<ClassRoom>> GetClassesAsync(TenantScope scope)
@@ -85,6 +160,7 @@ public class ReferenceService
         }
 
         var targetSchoolId = scope.SchoolId;
+        await EnsureClassNameIsFreeAsync(targetSchoolId, request.Name, null);
 
         var classroom = new ClassRoom
         {
@@ -104,10 +180,46 @@ public class ReferenceService
         var classroom = await _db.ClassRooms.FindAsync(id);
         if (classroom is null || !scope.CanAccess(classroom.SchoolId)) return null;
 
+        await EnsureClassNameIsFreeAsync(classroom.SchoolId, request.Name, classroom.Id);
+
+        // Students, fee structures and charge rules keep a copy of the class name (shown in lists, defaulters and new
+        // receipts), so a rename is applied to them too. Receipts already issued keep the name they were printed with.
+        if (!string.Equals(classroom.Name, request.Name, StringComparison.Ordinal))
+        {
+            foreach (var student in await _db.Students.Where(s => s.ClassId == id && s.SchoolId == classroom.SchoolId).ToListAsync())
+            {
+                student.ClassName = request.Name;
+            }
+
+            foreach (var fee in await _db.FeeStructures.Where(f => f.ClassId == id && f.SchoolId == classroom.SchoolId).ToListAsync())
+            {
+                fee.ClassName = request.Name;
+            }
+
+            foreach (var rule in await _db.ChargeRules.Where(r => r.ClassId == id && r.SchoolId == classroom.SchoolId).ToListAsync())
+            {
+                rule.ClassName = request.Name;
+            }
+        }
+
         classroom.Name = request.Name;
         classroom.SortOrder = request.SortOrder;
         await _db.SaveChangesAsync();
         return classroom;
+    }
+
+    /// <summary>
+    /// Class names are unique within a school (trimmed, case-insensitive): the import and the UI pick classes by name,
+    /// and with two "Class 1" rows students silently landed in whichever one the database returned first.
+    /// </summary>
+    private async Task EnsureClassNameIsFreeAsync(string schoolId, string name, string? exceptClassId)
+    {
+        var normalized = name.Trim().ToLowerInvariant();
+        var taken = await _db.ClassRooms.AnyAsync(c => c.SchoolId == schoolId && c.Id != exceptClassId && c.Name.Trim().ToLower() == normalized);
+        if (taken)
+        {
+            throw new InvalidOperationException($"A class named '{name.Trim()}' already exists in this school.");
+        }
     }
 
     /// <returns>False when the class does not exist or belongs to a school outside the caller's scope.</returns>

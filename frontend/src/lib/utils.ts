@@ -13,7 +13,10 @@ export function formatDate(value: string): string {
   if (!value) return '—'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  // A plain `YYYY-MM-DD` business date (due date, receipt date) is parsed as UTC midnight: format it in UTC so it is
+  // never shifted to the previous day. A timestamp (audit entry, last login) is shown as its date in India.
+  const timeZone = /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'UTC' : 'Asia/Kolkata'
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone })
 }
 
 export function formatMonth(ym: string): string {

@@ -31,7 +31,11 @@ export function StudentLedgerPage() {
   const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
   const { data: transportationFees } = useQuery({ queryKey: ['transport-fees', tenantKey], queryFn: transportFeesApi.list })
 
+  // A SuperAdmin gets every school's classes and routes: only the student's own school's are valid choices.
   const filteredClasses = student ? classes?.filter((c) => c.schoolId === student.schoolId) : classes
+  const studentTransportFees = student ? transportationFees?.filter((fee) => fee.schoolId === student.schoolId) : transportationFees
+  // Charge rules are Admin/SuperAdmin only (the API answers 403 to Staff).
+  const canCreateRule = user?.role === 'Admin' || superAdmin
 
   const [editMode, setEditMode] = useState(false)
   const [editAdmissionNo, setEditAdmissionNo] = useState(0)
@@ -155,9 +159,11 @@ export function StudentLedgerPage() {
       })
     },
     onSuccess: () => {
+      // Also the ledger and fee status (a class / transport change regenerates upcoming charges), the student list and
+      // the dashboards (status, class and balances).
       queryClient.invalidateQueries({ queryKey: ['student', id] })
-      queryClient.invalidateQueries({ queryKey: ['student', id, 'ledger'] })
-      queryClient.invalidateQueries({ queryKey: ['student', id, 'fee-status'] })
+      queryClient.invalidateQueries({ queryKey: ['students'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       setEditMode(false)
       setStudentErrors(null)
     },
@@ -233,7 +239,7 @@ export function StudentLedgerPage() {
                 <label className="field-label">Class</label>
                 <select className="field-input" value={editClassId} onChange={(e) => setEditClassId(e.target.value)}>
                   <option value="">Select class</option>
-                  {classes?.map((c) => (
+                  {filteredClasses?.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
@@ -319,7 +325,7 @@ export function StudentLedgerPage() {
                   <label className="field-label">Transport Area</label>
                   <select className="field-input" value={editTransportArea} onChange={(e) => setEditTransportArea(e.target.value)}>
                     <option value="">Select route</option>
-                    {transportationFees?.map((fee) => (
+                    {studentTransportFees?.map((fee) => (
                       <option key={fee.id} value={fee.area}>{fee.area}</option>
                     ))}
                   </select>
@@ -434,11 +440,11 @@ export function StudentLedgerPage() {
                       <input className="field-input" placeholder="Due date" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
                       <input className="field-input md:col-span-2" placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
                       <input className="field-input md:col-span-2" placeholder="Remarks" value={chargeRemarks} onChange={(e) => setChargeRemarks(e.target.value)} />
-                      <div className="flex items-center gap-2">
+                      {canCreateRule && <div className="flex items-center gap-2">
                         <input id="makeClassRule" type="checkbox" checked={makeClassRule} onChange={(e) => setMakeClassRule(e.target.checked)} className="rounded border-ledger-line" />
                         <label htmlFor="makeClassRule" className="text-sm">Also create class-wide charge rule</label>
-                      </div>
-                      {makeClassRule && (
+                      </div>}
+                      {canCreateRule && makeClassRule && (
                         <>
                           <input className="field-input" type="number" min={1} max={12} value={ruleMonthIndex} onChange={(e) => setRuleMonthIndex(Number(e.target.value))} />
                           <input className="field-input" value={ruleAcademicYear} onChange={(e) => setRuleAcademicYear(e.target.value)} />
@@ -448,7 +454,7 @@ export function StudentLedgerPage() {
                   <div className="mt-3 flex gap-2">
                     <button disabled={addChargeMutation.isPending || !chargeTypeId || amount <= 0 || !dueDate} onClick={() => {
                       addChargeMutation.mutate()
-                      if (makeClassRule && student) {
+                      if (canCreateRule && makeClassRule && student) {
                         const selected = chargeTypes?.find((t) => t.id === chargeTypeId)
                         createRuleMutation.mutate({ schoolId: schoolIdForRequest(user, student.schoolId), classId: student.classId, className: student.className, chargeTypeId: chargeTypeId, chargeTypeName: selected?.name ?? 'Other', monthIndex: ruleMonthIndex, amount, mandatory: true, remarks: description, academicYear: ruleAcademicYear })
                       }

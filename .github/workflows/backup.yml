@@ -1,0 +1,64 @@
+name: Database backup
+
+# Weekly encrypted backup of the production database (Monday ~02:00 IST) plus on-demand runs.
+# The repository is public, so the dump is ENCRYPTED with a passphrase before it is stored as a workflow artifact.
+#
+# Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+#   BACKUP_DATABASE_URL  the database URL from Neon (postgresql://user:pass@host/db?sslmode=require)
+#   BACKUP_PASSPHRASE    a long passphrase; keep a copy somewhere safe — without it the backups cannot be restored
+# Restore steps are in DEPLOY.md.
+on:
+  schedule:
+    - cron: "30 20 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$BACKUP_DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::notice::BACKUP_DATABASE_URL / BACKUP_PASSPHRASE secrets are not set; skipping backup (see DEPLOY.md)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install PostgreSQL 17 client
+        if: steps.config.outputs.enabled == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump and encrypt
+        if: steps.config.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          name="schoolcore-$(date -u +%Y-%m-%d)"
+          /usr/lib/postgresql/17/bin/pg_dump "$BACKUP_DATABASE_URL" --format=custom --no-owner --no-privileges -f "$name.dump"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 -o "$name.dump.gpg" "$name.dump"
+          shred -u "$name.dump"
+          ls -lh "$name.dump.gpg"
+          echo "BACKUP_FILE=$name.dump.gpg" >> "$GITHUB_ENV"
+
+      - name: Store encrypted backup (kept 90 days)
+        if: steps.config.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BACKUP_FILE }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90
+          if-no-files-found: error

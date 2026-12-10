@@ -16,6 +16,8 @@ export interface School {
   academicYearStartMonth: number
   currentAcademicYear: string
   status: 'Active' | 'Suspended'
+  /** Receipt numbers are "{receiptPrefix}-00001"...; 2-6 of A-Z/0-9, unique per school, set by a SuperAdmin. */
+  receiptPrefix: string
 }
 
 export interface AuthUser {

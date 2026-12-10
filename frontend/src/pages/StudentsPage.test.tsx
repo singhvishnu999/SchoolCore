@@ -126,3 +126,26 @@ describe('StudentsPage server paging', () => {
     expect(screen.queryByText('Student deleted successfully.')).not.toBeInTheDocument()
   })
 })
+
+describe('StudentsPage cache refresh', () => {
+  beforeEach(() => {
+    vi.mocked(studentsApi.listPaged).mockImplementation(async (params) => pageResult(params.page, 1))
+    vi.mocked(studentsApi.classes).mockResolvedValue([])
+    vi.mocked(transportFeesApi.list).mockResolvedValue([])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([])
+    vi.mocked(studentsApi.delete).mockResolvedValue({ message: 'Student deleted successfully.' })
+  })
+
+  it('deleting a student also refreshes the dashboards (counts and totals)', async () => {
+    const { queryClient } = renderPage('Admin')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const user = userEvent.setup()
+    await screen.findByText('Student 1')
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['students'] })
+  })
+})

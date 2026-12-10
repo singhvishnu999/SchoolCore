@@ -13,7 +13,8 @@ import ValidationSummary from '@/components/common/ValidationSummary'
 
 const schema = z.object({
   studentId: z.string().min(1, 'Select a student'),
-  amountReceived: z.coerce.number().min(1, 'Enter an amount'),
+  // Amounts are kept to paise (as by the API): a balance such as ₹1,250.50 must be payable exactly.
+  amountReceived: z.coerce.number().min(0.01, 'Enter an amount'),
   concessionGiven: z.coerce.number().min(0).default(0),
   mode: z.enum(['Cash', 'UPI', 'Cheque', 'Bank Transfer']),
   remarks: z.string().optional(),
@@ -96,7 +97,8 @@ export function CollectFeePage() {
 
   const amountReceived = Number(watch('amountReceived')) || 0
   const concessionGiven = canGiveConcession ? Number(watch('concessionGiven')) || 0 : 0
-  const exceedsOutstanding = !!selectedLedger && amountReceived + concessionGiven > totalOutstanding
+  // Compared in paise so floating-point sums of charge balances can't reject an exact payment.
+  const exceedsOutstanding = !!selectedLedger && Math.round((amountReceived + concessionGiven) * 100) > Math.round(totalOutstanding * 100)
   const advanceAmount = Math.min(amountReceived + concessionGiven, totalOutstanding) - dueNowTotal
 
   const dueByType = dueCharges.reduce((totals: Record<string, number>, charge) => {
@@ -184,6 +186,8 @@ export function CollectFeePage() {
             placeholder="Type name or admission number…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            // Enter here means "search", never "record the payment" for the student who is still selected.
+            onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
           />
           {students && students.length > 0 && (
             <div className="mt-2 max-h-48 overflow-y-auto rounded-md border border-ledger-line divide-y divide-ledger-line">
@@ -262,7 +266,7 @@ export function CollectFeePage() {
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="field-label">Amount Received</label>
-            <input type="number" step="1" className="field-input" {...register('amountReceived')} />
+            <input type="number" step="0.01" className="field-input" {...register('amountReceived')} />
             {errors.amountReceived && <p className="text-xs text-ledger-rust mt-1">{errors.amountReceived.message}</p>}
             {exceedsOutstanding ? (
               <p className="text-xs text-ledger-rust mt-1">Exceeds total outstanding of {formatCurrency(totalOutstanding)}.</p>
@@ -273,7 +277,7 @@ export function CollectFeePage() {
           {canGiveConcession && (
             <div>
               <label className="field-label">Concession</label>
-              <input type="number" step="1" className="field-input" {...register('concessionGiven')} />
+              <input type="number" step="0.01" className="field-input" {...register('concessionGiven')} />
             </div>
           )}
         </div>

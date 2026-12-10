@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace SchoolFeeBackend.Application.Services;
 
 /// <summary>
@@ -26,13 +24,10 @@ public class SchoolClock
     /// <summary>Current time in IST.</summary>
     public DateTimeOffset Now => _utcNow().ToOffset(IndiaOffset);
 
-    /// <summary>Today's IST calendar date (time 00:00, kind Unspecified).</summary>
-    public DateTime Today => Now.Date;
+    /// <summary>Today's IST calendar date (the business date of due dates and payment dates).</summary>
+    public DateOnly Today => ToBusinessDate(_utcNow());
 
-    /// <summary>Today's IST calendar date as yyyy-MM-dd, the format due dates and payment dates are stored in.</summary>
-    public string TodayIso() => ToIsoDate(_utcNow());
-
-    /// <summary>The IST calendar date of an instant, as yyyy-MM-dd.</summary>
-    public static string ToIsoDate(DateTimeOffset instant)
-        => instant.ToOffset(IndiaOffset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    /// <summary>The IST calendar date of an instant.</summary>
+    public static DateOnly ToBusinessDate(DateTimeOffset instant)
+        => DateOnly.FromDateTime(instant.ToOffset(IndiaOffset).DateTime);
 }

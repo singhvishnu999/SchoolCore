@@ -76,4 +76,9 @@ describe('AuditLogPage', () => {
     renderWithProviders(<AuditLogPage />, { route: '/audit-log' })
     expect(await screen.findByText('No corrections logged yet')).toBeInTheDocument()
   })
+
+  it('suggests the table name as the API stores it (the filter is an exact, case-sensitive match)', async () => {
+    renderWithProviders(<AuditLogPage />, { route: '/audit-log' })
+    expect(await screen.findByLabelText('Table')).toHaveAttribute('placeholder', 'e.g. payments (optional)')
+  })
 })

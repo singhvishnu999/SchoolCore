@@ -119,6 +119,28 @@ describe('AuthProvider', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid username or password.')
   })
 
+  it('a network failure (no response) says the server could not be reached, not that the password is wrong', async () => {
+    vi.mocked(auth.login).mockRejectedValue(new Error('Network Error'))
+    renderAuth()
+    await screen.findByText('anonymous')
+
+    await userEvent.click(screen.getByRole('button', { name: 'login' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not reach the server')
+    expect(alert).not.toHaveTextContent('Invalid username or password')
+  })
+
+  it('a server error (5xx) is not reported as a wrong password', async () => {
+    vi.mocked(auth.login).mockRejectedValue({ problem: { status: 500, title: 'Internal Server Error' } })
+    renderAuth()
+    await screen.findByText('anonymous')
+
+    await userEvent.click(screen.getByRole('button', { name: 'login' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem signing you in')
+  })
+
   it('surfaces the server detail message when one is provided', async () => {
     vi.mocked(auth.login).mockRejectedValue({ problem: { status: 403, detail: 'Your school account is suspended.' } })
     renderAuth()
@@ -253,3 +275,36 @@ describe('AuthProvider', () => {
   })
 })
 
+
+describe('session expiry (401 mid-session)', () => {
+  it('sends the user to /login remembering the page they were on, so signing in returns there', async () => {
+    const { MemoryRouter, Route, Routes, useLocation } = await import('react-router-dom')
+    const { ProtectedRoute } = await import('@/components/common/Guards')
+    function LoginProbe() {
+      const location = useLocation()
+      return <p data-testid="login-from">{(location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? 'none'}</p>
+    }
+    vi.mocked(auth.getCurrentUser).mockResolvedValue({ user: adminUser })
+    vi.mocked(auth.logout).mockResolvedValue(undefined)
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/students/stu-1']}>
+            <Routes>
+              <Route path="/login" element={<LoginProbe />} />
+              <Route element={<ProtectedRoute />}>
+                <Route path="/students/:id" element={<p>Ledger screen</p>} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Ledger screen')).toBeInTheDocument()
+
+    // What the API client does on a 401.
+    act(() => clearAuthStorage())
+
+    expect(await screen.findByTestId('login-from')).toHaveTextContent('/students/stu-1')
+  })
+})
