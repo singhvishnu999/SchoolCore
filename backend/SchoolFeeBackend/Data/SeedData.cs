@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Application.Services;
 using SchoolFeeBackend.Entities;
 
@@ -107,13 +108,13 @@ public static class SeedData
                 Name = $"{Pick(firstNames, rand)} {Pick(lastNames, rand)}",
                 ClassId = cls.Id,
                 ClassName = cls.Name,
-                Dob = "2019-06-15",
+                Dob = new DateOnly(2019, 6, 15),
                 FatherName = $"{Pick(lastNames, rand)} {Pick(lastNames, rand)}",
                 Gender = rand.NextDouble() > 0.5 ? "Male" : "Female",
                 Village = Pick(villages, rand),
                 ContactNo = $"9{rand.Next(100000000, 1000000000):D9}",
                 TransportOpted = transportOpted,
-                AdmissionDate = IsoDate.ToText(seedAcademicStart.AddYears(-1)),
+                AdmissionDate = seedAcademicStart.AddYears(-1),
                 Status = "Active",
             });
         }
@@ -244,7 +245,9 @@ public static class SeedData
 
         context.Schools.Add(school);
         context.ClassRooms.AddRange(classes);
-        context.ChargeTypes.AddRange(chargeTypes);
+        // The built-in types may already exist (EnsureBuiltInChargeTypes runs on every startup).
+        var existingChargeTypeIds = context.ChargeTypes.Select(t => t.Id).ToHashSet();
+        context.ChargeTypes.AddRange(chargeTypes.Where(t => !existingChargeTypeIds.Contains(t.Id)));
         context.ChargeRules.AddRange(chargeRules);
         context.TransportFees.AddRange(transportFees);
         context.FeeStructures.AddRange(feeStructures.Where(f => classes.Any(c => c.Id == f.ClassId)));
@@ -305,6 +308,58 @@ public static class SeedData
         }
 
         context.SaveChanges();
+    }
+
+    /// <summary>
+    /// Every environment, on every startup: creates the built-in charge types (<see cref="BuiltInChargeTypes"/>: tuition,
+    /// transport, admission) that are missing, by their fixed ids. Charge generation writes charges with these ids, and
+    /// the charge pickers list the ChargeTypes table, so a production database (which never runs the demo seed) needs them
+    /// too. Idempotent; existing rows are never changed. A built-in whose name is already taken by another (user-created)
+    /// type is skipped with a warning rather than creating two types with one name.
+    /// </summary>
+    /// <returns>The ids of the types created.</returns>
+    public static IReadOnlyList<string> EnsureBuiltInChargeTypes(SchoolFeeContext context, ILogger? logger = null)
+    {
+        var existing = context.ChargeTypes.Select(t => new { t.Id, t.Name }).ToList();
+        var created = new List<string>();
+        foreach (var builtIn in BuiltInChargeTypes.All)
+        {
+            if (existing.Any(t => t.Id == builtIn.Id))
+            {
+                continue;
+            }
+
+            var sameName = existing.FirstOrDefault(t => string.Equals(t.Name.Trim(), builtIn.Name, StringComparison.OrdinalIgnoreCase));
+            if (sameName is not null)
+            {
+                logger?.LogWarning(
+                    "Built-in charge type '{BuiltInId}' was not created: the name '{Name}' is already used by charge type '{ExistingId}'.",
+                    builtIn.Id, builtIn.Name, sameName.Id);
+                continue;
+            }
+
+            // New instances: BuiltInChargeTypes.All is shared and must never be tracked by a context.
+            context.ChargeTypes.Add(new ChargeType { Id = builtIn.Id, Name = builtIn.Name, IsRecurringMonthly = builtIn.IsRecurringMonthly });
+            created.Add(builtIn.Id);
+        }
+
+        if (created.Count > 0)
+        {
+            try
+            {
+                context.SaveChanges();
+            }
+            catch (DbUpdateException) when (created.All(id => context.ChargeTypes.AsNoTracking().Any(t => t.Id == id)))
+            {
+                // Another instance starting at the same time created them first.
+                context.ChangeTracker.Clear();
+                return Array.Empty<string>();
+            }
+
+            logger?.LogInformation("Created built-in charge types: {Ids}.", string.Join(", ", created));
+        }
+
+        return created;
     }
 
     /// <summary>

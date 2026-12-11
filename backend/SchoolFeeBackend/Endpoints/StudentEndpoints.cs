@@ -51,6 +51,11 @@ public static class StudentEndpoints
                 return Results.BadRequest(new { errors = new { schoolId = new[] { "SchoolId is required" } } });
             }
 
+            if (studentService.ValidateDates(request.Dob, request.AdmissionDate) is { } dateError)
+            {
+                return DateValidationProblem(dateError);
+            }
+
             try
             {
                 var student = await studentService.CreateStudentAsync(scope, request, userPrincipal.Identity?.Name);
@@ -62,8 +67,14 @@ public static class StudentEndpoints
             }
         });
 
+        // dob / admissionDate: blank or yyyy-MM-dd (else 400 under that field); a date of birth after today is a 400 too.
         api.MapPut("/students/{id}", async (string id, StudentUpdateRequest request, StudentService studentService, ClaimsPrincipal userPrincipal) =>
         {
+            if (studentService.ValidateDates(request.Dob, request.AdmissionDate) is { } dateError)
+            {
+                return DateValidationProblem(dateError);
+            }
+
             try
             {
                 var student = await studentService.UpdateStudentAsync(id, TenantScope.From(userPrincipal), request, userPrincipal.Identity?.Name);
@@ -118,4 +129,7 @@ public static class StudentEndpoints
 
         return app;
     }
+
+    private static IResult DateValidationProblem((string Field, string Error) error)
+        => Results.ValidationProblem(new Dictionary<string, string[]> { [error.Field] = new[] { error.Error } });
 }

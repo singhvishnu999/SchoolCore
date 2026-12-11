@@ -84,6 +84,26 @@ public class StudentService
         return student;
     }
 
+    // ---------------------------------------------------------------- validation
+
+    /// <summary>
+    /// Null when the request's date of birth / admission date are acceptable (blank, or yyyy-MM-dd; date of birth not
+    /// after today in IST), otherwise the JSON field and its error. Endpoints answer it as a 400 validation problem.
+    /// </summary>
+    public (string Field, string Error)? ValidateDates(string? dob, string? admissionDate)
+        => StudentDates.Validate(dob, admissionDate, _clock.Today);
+
+    /// <summary>Today's business date (IST) of this service's clock.</summary>
+    internal DateOnly Today => _clock.Today;
+
+    private void EnsureValidDates(string? dob, string? admissionDate)
+    {
+        if (ValidateDates(dob, admissionDate) is { } error)
+        {
+            throw new InvalidOperationException(error.Error);
+        }
+    }
+
     // ---------------------------------------------------------------- create
 
     /// <param name="scope">The caller's scope, already narrowed by any explicit schoolId (see <see cref="TenantScope.TryNarrow"/>).
@@ -102,6 +122,7 @@ public class StudentService
             throw new ArgumentException("SchoolId is required to create a student.", nameof(scope));
         }
 
+        EnsureValidDates(request.Dob, request.AdmissionDate);
         var classRoom = await GetSchoolClassAsync(schoolId, request.ClassId);
 
         await ValidateStudentUniquenessAsync(schoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName);
@@ -131,14 +152,14 @@ public class StudentService
         BirthCertificateSubmitted = request.BirthCertificateSubmitted,
         AadhaarSubmitted = request.AadhaarSubmitted,
         Remarks = request.Remarks,
-        Dob = request.Dob,
+        Dob = StudentDates.ParseOptionalIso(request.Dob),
         FatherName = request.FatherName,
         MotherName = request.MotherName,
         Gender = request.Gender,
         Address = request.Address,
         Village = request.Village,
         ContactNo = request.ContactNo,
-        AdmissionDate = request.AdmissionDate,
+        AdmissionDate = StudentDates.ParseOptionalIso(request.AdmissionDate),
         Status = request.Status,
     };
 
@@ -169,6 +190,7 @@ public class StudentService
             return null;
         }
 
+        EnsureValidDates(request.Dob, request.AdmissionDate);
         var classRoom = await GetSchoolClassAsync(student.SchoolId, request.ClassId);
 
         await ValidateStudentUniquenessAsync(student.SchoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName, student.Id);
@@ -190,14 +212,14 @@ public class StudentService
         student.BirthCertificateSubmitted = request.BirthCertificateSubmitted;
         student.AadhaarSubmitted = request.AadhaarSubmitted;
         student.Remarks = request.Remarks;
-        student.Dob = request.Dob;
+        student.Dob = StudentDates.ParseOptionalIso(request.Dob);
         student.FatherName = request.FatherName;
         student.MotherName = request.MotherName;
         student.Gender = request.Gender;
         student.Address = request.Address;
         student.Village = request.Village;
         student.ContactNo = request.ContactNo;
-        student.AdmissionDate = request.AdmissionDate;
+        student.AdmissionDate = StudentDates.ParseOptionalIso(request.AdmissionDate);
         student.Status = request.Status;
 
         var after = AuditedValues(student);
@@ -389,13 +411,13 @@ public class StudentService
         ["transport_area"] = s.TransportArea,
         ["father_name"] = s.FatherName,
         ["mother_name"] = s.MotherName,
-        ["dob"] = s.Dob,
+        ["dob"] = IsoDate.ToText(s.Dob),
         ["gender"] = s.Gender,
         ["contact_no"] = s.ContactNo,
         ["address"] = s.Address,
         ["village"] = s.Village,
         ["admission_fee"] = s.AdmissionFee?.ToString("0.00", CultureInfo.InvariantCulture),
-        ["admission_date"] = s.AdmissionDate,
+        ["admission_date"] = IsoDate.ToText(s.AdmissionDate),
         ["previous_school"] = s.PreviousSchool,
         ["tc_number"] = s.TcNumber,
         ["birth_certificate_submitted"] = s.BirthCertificateSubmitted ? "true" : "false",
@@ -529,8 +551,10 @@ public class StudentService
         var transportByArea = (await _db.TransportFees.AsNoTracking().Where(t => t.SchoolId == schoolId).ToListAsync())
             .GroupBy(t => t.Area, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        // A rule for "2026-2027" applies to a school whose year is "2026-27" and vice versa (both spellings are accepted).
+        var academicYearSpellings = AcademicYears.Variants(academicYear).ToList();
         var rules = await _db.ChargeRules.AsNoTracking()
-            .Where(r => r.SchoolId == schoolId && r.AcademicYear == academicYear)
+            .Where(r => r.SchoolId == schoolId && academicYearSpellings.Contains(r.AcademicYear))
             .ToListAsync();
 
         return new ChargeGenerationContext(academicStart, academicYear, feeByClass, transportByArea, rules);
@@ -563,7 +587,7 @@ public class StudentService
         var admissionFee = Money.Round(request.AdmissionFee);
         if (admissionFee is > 0)
         {
-            var admissionDate = TryParseDate(request.AdmissionDate) ?? _clock.Today;
+            var admissionDate = student.AdmissionDate ?? _clock.Today;
             charges.Add(NewCharge(student, context, "ct-admission", "Admission Fee", "Admission fee", admissionFee.Value, admissionDate));
         }
 
@@ -581,19 +605,7 @@ public class StudentService
 
     /// <summary>True when the due month is before the month of the student's (readable) admission date.</summary>
     private static bool IsBeforeAdmissionMonth(Student student, DateOnly due)
-        => TryParseDate(student.AdmissionDate) is { } admitted && (due.Year, due.Month).CompareTo((admitted.Year, admitted.Month)) < 0;
-
-    /// <summary>
-    /// Student.AdmissionDate is still free text (normally yyyy-MM-dd, the date input's format); anything else is read
-    /// culture-independently, and an unreadable value counts as no admission date.
-    /// </summary>
-    private static DateOnly? TryParseDate(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var text = value.Trim();
-        if (text.Length >= 10 && IsoDate.TryParse(text[..10], out var iso)) return iso;
-        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ? DateOnly.FromDateTime(parsed) : null;
-    }
+        => student.AdmissionDate is { } admitted && (due.Year, due.Month).CompareTo((admitted.Year, admitted.Month)) < 0;
 
     private static StudentCharge? BuildTuitionCharge(Student student, ChargeGenerationContext context, DateOnly due)
         => IsActive(student.Status) && context.FeeByClass.TryGetValue(student.ClassId, out var fee)

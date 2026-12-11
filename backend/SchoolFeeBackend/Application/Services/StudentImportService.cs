@@ -200,6 +200,7 @@ public class StudentImportService
         var identityRowsInFile = new Dictionary<string, int>(StringComparer.Ordinal);
 
         var validRows = new List<(StudentCreateRequest Request, ClassRoom ClassRoom)>();
+        var today = _studentService.Today;
         var failed = 0;
         var errors = new List<string>();
 
@@ -244,17 +245,6 @@ public class StudentImportService
                 return null;
             }
 
-            static string? NormalizeDate(string? value)
-            {
-                if (string.IsNullOrWhiteSpace(value))
-                    return value;
-
-                var formats = new[] { "yyyy-MM-dd", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy", "dd.MM.yyyy", "d.M.yyyy" };
-                return DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-                    ? parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                    : value;
-            }
-
             for (var rowIndex = headerRowIndex + 1; rowIndex < table.Rows.Count; rowIndex++)
             {
                 var row = table.Rows[rowIndex];
@@ -267,7 +257,9 @@ public class StudentImportService
                     var className = GetString(headerMap, row, "Class");
                     var transportOptedString = GetString(headerMap, row, "TransportOpted");
                     var transportArea = GetString(headerMap, row, "TransportArea");
-                    var dob = NormalizeDate(GetString(headerMap, row, "Dob"));
+                    // A real Excel date cell arrives as a DateTime (GetString writes it yyyy-MM-dd); text is read by
+                    // StudentDates.TryParseLenient. A bare number (a date cell that lost its date format) is rejected.
+                    var dobText = GetString(headerMap, row, "Dob");
                     var fatherName = GetString(headerMap, row, "FatherName");
                     var motherName = GetString(headerMap, row, "MotherName");
                     var gender = GetString(headerMap, row, "Gender");
@@ -275,7 +267,7 @@ public class StudentImportService
                     var contactNo = GetString(headerMap, row, "ContactNo");
                     var statusText = GetString(headerMap, row, "Status");
 
-                    if (string.IsNullOrWhiteSpace(admissionNoText) && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dob) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(statusText))
+                    if (string.IsNullOrWhiteSpace(admissionNoText) && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dobText) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(statusText))
                     {
                         continue;
                     }
@@ -319,6 +311,26 @@ public class StudentImportService
                         failed++;
                         errors.Add($"Row {rowNumber}: Contact No must be at most 20 characters");
                         continue;
+                    }
+
+                    string? dob = null;
+                    if (!string.IsNullOrWhiteSpace(dobText))
+                    {
+                        if (!StudentDates.TryParseLenient(dobText, out var birthDate))
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Date of birth '{dobText}' is not a valid date. Use {StudentDates.AcceptedFormats}");
+                            continue;
+                        }
+
+                        if (birthDate > today)
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Date of birth '{dobText}' is in the future");
+                            continue;
+                        }
+
+                        dob = IsoDate.ToText(birthDate);
                     }
 
                     var transportOpted = transportOptedString?.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase) == true

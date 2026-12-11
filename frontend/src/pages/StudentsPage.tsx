@@ -11,6 +11,8 @@ import { Pagination, totalPagesOf } from '@/components/common/Pagination'
 import { getErrorMessage } from '@/lib/errors'
 import { useDebouncedValue } from '@/lib/useDebouncedValue'
 import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
+import { todayIST } from '@/lib/utils'
+import { dobError } from '@/components/students/StudentEditForm'
 
 export const STUDENTS_PAGE_SIZE = 25
 
@@ -232,7 +234,7 @@ export function StudentsPage() {
             </div>
             <div>
               <label className="field-label">Date of Birth</label>
-              <input type="date" className="field-input" value={dob} onChange={(e) => setDob(e.target.value)} />
+              <input type="date" className="field-input" max={todayIST()} value={dob} onChange={(e) => setDob(e.target.value)} />
             </div>
             <div>
               <label className="field-label">Father's Name</label>
@@ -341,7 +343,14 @@ export function StudentsPage() {
             {apiErrors && <ValidationSummary errors={apiErrors} />}
             <button
               type="button"
-              onClick={() => createMutation.mutate()}
+              onClick={() => {
+                const dateProblem = dobError(dob)
+                if (dateProblem) {
+                  setApiErrors([dateProblem])
+                  return
+                }
+                createMutation.mutate()
+              }}
               disabled={!name || !selectedClassId || admissionNo <= 0 || createMutation.isPending}
               className="btn-gold w-full"
             >
@@ -420,13 +429,15 @@ export function StudentsPage() {
               {visibleStudents.map((s) => (
                 <tr key={s.id}>
                   <td className="font-mono text-ledger-muted">{s.admissionNo}</td>
-                  <td className="font-medium text-ledger-ink">{s.name}</td>
+                  <td className="font-medium text-ledger-ink">
+                    <Link to={`/students/${s.id}`} className="hover:underline">{s.name}</Link>
+                  </td>
                   <td>{s.className}</td>
                   <td>{s.village ?? '—'}</td>
                   <td>{s.transportOpted ? <StampBadge tone="neutral">Yes</StampBadge> : <span className="text-ledger-muted">No</span>}</td>
                   <td><StampBadge tone={s.status === 'Active' ? 'paid' : 'neutral'}>{s.status}</StampBadge></td>
                   <td className="text-right space-y-1">
-                    <Link to={`/students/${s.id}`} className="text-sm font-semibold text-ledger-goldDark hover:underline">
+                    <Link to={`/students/${s.id}?tab=fees`} className="text-sm font-semibold text-ledger-goldDark hover:underline">
                       View ledger →
                     </Link>
                     {(user?.role === 'Admin' || user?.role === 'SuperAdmin') && (

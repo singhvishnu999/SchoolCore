@@ -174,6 +174,12 @@ public class ChargeRuleService
             return false;
         }
 
+        // Charge generation uses the built-in types by id; startup would only re-create a deleted one.
+        if (BuiltInChargeTypes.IsBuiltIn(chargeType.Id))
+        {
+            throw new InvalidOperationException($"The charge type '{chargeType.Name}' is built in and cannot be deleted.");
+        }
+
         // Charges and rules keep the type id; deleting it would leave them pointing at nothing (no FK guards this).
         var usedByCharges = await _db.StudentCharges.AnyAsync(c => c.ChargeTypeId == id);
         var usedByRules = await _db.ChargeRules.AnyAsync(r => r.ChargeTypeId == id);

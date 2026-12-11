@@ -22,6 +22,7 @@ function resolveTitle(pathname: string): string {
   if (titleByPath[pathname]) return titleByPath[pathname]
   if (pathname.startsWith('/students/')) return 'Student Ledger'
   if (pathname.startsWith('/receipts/')) return 'Receipt'
+  if (pathname === '/schools/new' || /^\/schools\/[^/]+\/setup$/.test(pathname)) return 'School Setup'
   return 'Rohtas ERP'
 }
 

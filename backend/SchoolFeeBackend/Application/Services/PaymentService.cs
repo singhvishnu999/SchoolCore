@@ -196,6 +196,46 @@ public class PaymentService
         return payment;
     }
 
+    /// <returns>The printable receipt, or null when the payment does not exist or is outside the caller's scope.</returns>
+    public async Task<ReceiptDto?> GetReceiptAsync(string id, TenantScope scope)
+    {
+        var payment = await GetPaymentAsync(id, scope);
+        if (payment is null)
+        {
+            return null;
+        }
+
+        // Always the payment's own school (never the caller's), so a SuperAdmin prints the right letterhead.
+        var school = await _db.Schools.AsNoTracking()
+            .Where(s => s.Id == payment.SchoolId)
+            .Select(s => new ReceiptSchoolDto(s.Id, s.Name, s.Address, s.Location, s.PrincipalPhone ?? s.DirectorPhone, s.Email))
+            .SingleOrDefaultAsync() ?? new ReceiptSchoolDto(payment.SchoolId, string.Empty, null, null, null, null);
+
+        var student = await _db.Students.AsNoTracking()
+            .Where(s => s.Id == payment.StudentId && s.SchoolId == payment.SchoolId)
+            .Select(s => new { s.FatherName })
+            .SingleOrDefaultAsync();
+
+        var chargeIds = payment.Allocations.Select(a => a.StudentChargeId).Distinct().ToList();
+        var charges = await _db.StudentCharges.AsNoTracking()
+            .Where(c => chargeIds.Contains(c.Id) && c.SchoolId == payment.SchoolId)
+            .ToDictionaryAsync(c => c.Id, c => new { c.Description, c.DueDate });
+
+        var items = payment.Allocations
+            .Select(a =>
+            {
+                var charge = charges.GetValueOrDefault(a.StudentChargeId);
+                return new ReceiptItemDto(a.StudentChargeId, a.ChargeTypeName, charge?.Description, charge?.DueDate, a.AmountApplied);
+            })
+            .OrderBy(i => i.DueDate ?? DateOnly.MaxValue)
+            .ThenBy(i => i.ChargeTypeName, StringComparer.Ordinal)
+            .ToList();
+
+        decimal? balanceDue = student is null ? null : (await ComputeFeeStatusAsync(payment.StudentId)).Balance;
+
+        return new ReceiptDto(ToDto(payment), school, student?.FatherName, items, balanceDue, _clock.Today);
+    }
+
     public async Task<bool> VoidPaymentAsync(string id, PaymentVoidRequest request, TenantScope scope)
     {
         var payment = await _db.Payments.FindAsync(id);

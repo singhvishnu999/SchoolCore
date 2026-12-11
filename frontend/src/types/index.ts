@@ -169,6 +169,19 @@ export interface Payment {
   allocations: PaymentAllocation[]
 }
 
+/** GET /payments/{id}/receipt: what a printed receipt shows. */
+export interface Receipt {
+  payment: Payment
+  /** Always the payment's own school. */
+  school: { id: string; name: string; address?: string | null; location?: string | null; phone?: string | null; email?: string | null }
+  fatherName?: string | null
+  /** The payment's allocations with the charge each one settled. */
+  items: { studentChargeId: string; chargeTypeName: string; description?: string | null; dueDate?: string | null; amountApplied: number }[]
+  /** Due-to-date balance as on `balanceAsOf` (today); null when the student no longer exists. */
+  balanceDue: number | null
+  balanceAsOf: string
+}
+
 export interface AuditLogEntry {
   id: string
   schoolId: string

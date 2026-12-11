@@ -52,6 +52,31 @@ describe('StudentsPage server paging', () => {
     expect(studentsApi.list).not.toHaveBeenCalled()
   })
 
+  it('links each name to the student profile and "View ledger" to its Fees tab', async () => {
+    renderPage('Staff')
+    expect(await screen.findByRole('link', { name: 'Student 1' })).toHaveAttribute('href', '/students/s1')
+    expect(screen.getAllByRole('link', { name: /View ledger/ })[0]).toHaveAttribute('href', '/students/s1?tab=fees')
+  })
+
+  it('refuses a date of birth in the future before calling the API', async () => {
+    renderPage('Admin')
+    const user = userEvent.setup()
+    await screen.findByText('Student 1')
+    await user.click(screen.getByRole('button', { name: '+ Add Student' }))
+    const dob = screen.getByText('Date of Birth').nextElementSibling as HTMLInputElement
+    expect(dob).toHaveAttribute('type', 'date')
+    await user.type(dob, '2999-01-01')
+    const admissionNo = screen.getByText('Admission Number').nextElementSibling as HTMLInputElement
+    await user.clear(admissionNo)
+    await user.type(admissionNo, '5')
+    await user.type(screen.getByText('Student Name').nextElementSibling as HTMLInputElement, 'Future Kid')
+    await user.selectOptions(screen.getByText('Class', { selector: 'label' }).nextElementSibling as HTMLSelectElement, 'c1')
+    await user.click(screen.getByRole('button', { name: 'Create Student' }))
+
+    expect(await screen.findByText('Date of birth cannot be in the future.')).toBeInTheDocument()
+    expect(studentsApi.create).not.toHaveBeenCalled()
+  })
+
   it('pages with Next / Previous', async () => {
     renderPage('Admin')
     const user = userEvent.setup()

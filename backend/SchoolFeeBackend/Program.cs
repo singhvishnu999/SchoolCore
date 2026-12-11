@@ -340,6 +340,9 @@ using (var scope = app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<PasswordService>(),
             scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
     }
+
+    // Every environment: the charge types the app generates charges with (tuition, transport, admission) must exist.
+    SeedData.EnsureBuiltInChargeTypes(db, scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName }));

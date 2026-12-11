@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { schoolsApi, studentsApi } from '@/api'
+import { feeStructuresApi, schoolsApi, studentsApi, usersApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import { SchoolsPage } from './SchoolsPage'
 
@@ -21,6 +21,8 @@ describe('SchoolsPage', () => {
   beforeEach(() => {
     vi.mocked(schoolsApi.list).mockResolvedValue([school])
     vi.mocked(studentsApi.classes).mockResolvedValue([])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([])
+    vi.mocked(usersApi.list).mockResolvedValue([])
     vi.mocked(schoolsApi.update).mockResolvedValue({ ...school, name: 'Green Valley Senior School' })
   })
 
@@ -254,5 +256,39 @@ describe('SchoolsPage', () => {
       await screen.findByText('Class added successfully.')
       expect(vi.mocked(studentsApi.createClass).mock.calls[0][0]).toMatchObject({ schoolId: 'school-2' })
     })
+  })
+})
+
+describe('SchoolsPage setup wizard entry points', () => {
+  beforeEach(() => {
+    vi.mocked(schoolsApi.list).mockResolvedValue([school, otherSchool])
+    // school-1 is fully set up (class, fee structure, active Admin); school-2 has a class but no fee and no Admin.
+    vi.mocked(studentsApi.classes).mockResolvedValue([
+      { id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 },
+      { id: 'c2', schoolId: 'school-2', name: 'Class 1', sortOrder: 1 },
+    ])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([{ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 500 }])
+    vi.mocked(usersApi.list).mockResolvedValue([{ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true }])
+  })
+
+  it('SuperAdmin gets "Set up new school" and "Continue setup" only for incomplete schools', async () => {
+    authState.current = makeAuth(makeUser('SuperAdmin'))
+    renderWithProviders(<SchoolsPage />, { route: '/schools' })
+
+    expect(await screen.findByRole('link', { name: 'Set up new school' })).toHaveAttribute('href', '/schools/new')
+    expect(await screen.findByRole('link', { name: 'Continue setup of Hill Top School' })).toHaveAttribute('href', '/schools/school-2/setup')
+    expect(screen.queryByRole('link', { name: 'Continue setup of Green Valley Academy' })).not.toBeInTheDocument()
+  })
+
+  it('Admin sees neither link and never loads other schools\' setup data', async () => {
+    vi.mocked(schoolsApi.list).mockResolvedValue([school])
+    authState.current = makeAuth(makeUser('Admin'))
+    renderWithProviders(<SchoolsPage />, { route: '/schools' })
+
+    await screen.findAllByText('Green Valley Academy')
+    expect(screen.queryByRole('link', { name: 'Set up new school' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Continue setup/ })).not.toBeInTheDocument()
+    expect(usersApi.list).not.toHaveBeenCalled()
+    expect(feeStructuresApi.list).not.toHaveBeenCalled()
   })
 })

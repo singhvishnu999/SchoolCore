@@ -156,9 +156,34 @@ public class ImportTests
     }
 }
 
-/// <summary>Writes a minimal single-sheet .xlsx ("Student Master") with inline-string cells.</summary>
+/// <summary>
+/// Writes a minimal single-sheet .xlsx ("Student Master") with inline-string cells. A cell written with
+/// <see cref="Date"/> is a real Excel date cell (serial number with the built-in date format 14); "#num:45000" is a plain
+/// number cell.
+/// </summary>
 internal static class XlsxBuilder
 {
+    public const string DatePrefix = "#date:";
+    public const string NumberPrefix = "#num:";
+
+    /// <summary>A real Excel date cell holding this date.</summary>
+    public static string Date(DateOnly date) => DatePrefix + (date.DayNumber - new DateOnly(1899, 12, 30).DayNumber);
+
+    private static string Cell(string cellRef, string value)
+    {
+        if (value.StartsWith(DatePrefix, StringComparison.Ordinal))
+        {
+            return $"<c r=\"{cellRef}\" s=\"1\"><v>{value[DatePrefix.Length..]}</v></c>";
+        }
+
+        if (value.StartsWith(NumberPrefix, StringComparison.Ordinal))
+        {
+            return $"<c r=\"{cellRef}\"><v>{value[NumberPrefix.Length..]}</v></c>";
+        }
+
+        return $"<c r=\"{cellRef}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{SecurityElement.Escape(value)}</t></is></c>";
+    }
+
     public static byte[] Build(string[] headers, IEnumerable<string[]> rows)
     {
         var sheet = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
@@ -170,7 +195,7 @@ internal static class XlsxBuilder
             for (var col = 0; col < row.Length; col++)
             {
                 var cellRef = $"{(char)('A' + col)}{rowNumber}";
-                sheet.Append($"<c r=\"{cellRef}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{SecurityElement.Escape(row[col])}</t></is></c>");
+                sheet.Append(Cell(cellRef, row[col]));
             }
 
             sheet.Append("</row>");
@@ -187,6 +212,7 @@ internal static class XlsxBuilder
                 + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
                 + "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
                 + "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+                + "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
                 + "</Types>");
             Add(zip, "_rels/.rels",
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
@@ -198,8 +224,15 @@ internal static class XlsxBuilder
             Add(zip, "xl/_rels/workbook.xml.rels",
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
                 + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
+                + "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
                 + "</Relationships>");
             Add(zip, "xl/worksheets/sheet1.xml", sheet.ToString());
+            // Cell style 1 = built-in number format 14 (a date): the reader returns such cells as a DateTime.
+            Add(zip, "xl/styles.xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+                + "<fonts count=\"1\"><font/></fonts><fills count=\"1\"><fill/></fills><borders count=\"1\"><border/></borders>"
+                + "<cellStyleXfs count=\"1\"><xf/></cellStyleXfs>"
+                + "<cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\" applyNumberFormat=\"1\"/></cellXfs></styleSheet>");
         }
 
         return stream.ToArray();

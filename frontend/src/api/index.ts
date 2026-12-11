@@ -2,7 +2,7 @@
 // This frontend now talks exclusively to the real backend API.
 
 import { apiClient } from './client'
-import type { AppUser, AuditLogEntry, PagedResult, Student, StudentImportResult, UpdateUserInput } from '@/types'
+import type { AppUser, AuditLogEntry, PagedResult, Receipt, Student, StudentImportResult, UpdateUserInput } from '@/types'
 
 /** Accepts the paged shape, or a plain array from an older backend, and always returns a PagedResult. */
 export function toPagedResult<T>(data: PagedResult<T> | T[] | null | undefined, page = 1, pageSize = 50): PagedResult<T> {
@@ -123,6 +123,7 @@ export const paymentsApi = {
     receivedBy: string
   }) => apiClient.post('/payments', input).then((r) => r.data),
   get: (id: string) => apiClient.get(`/payments/${id}`).then((r) => r.data),
+  receipt: (id: string): Promise<Receipt> => apiClient.get(`/payments/${id}/receipt`).then((r) => r.data),
   void: (id: string, reason: string, changedBy: string) => apiClient.post(`/payments/${id}/void`, { reason, changedBy }).then((r) => r.data),
 }
 
@@ -170,6 +171,7 @@ export const chargeTypesApi = {
 export const transportFeesApi = {
   list: () => apiClient.get('/transport-fees').then((r) => r.data),
   create: (input: { area: string; monthlyFee: number; notes?: string; schoolId?: string }) => apiClient.post('/transport-fees', input).then((r) => r.data),
+  update: (id: string, input: { area: string; monthlyFee: number; notes?: string }) => apiClient.put(`/transport-fees/${id}`, input).then((r) => r.data),
 }
 
 export const feeStructuresApi = {

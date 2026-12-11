@@ -34,6 +34,13 @@ public static class PaymentEndpoints
             return payment is not null ? Results.Ok(PaymentService.ToDto(payment)) : Results.NotFound();
         });
 
+        // Everything the printed receipt shows (school letterhead, father's name, what each allocation settled, balance).
+        api.MapGet("/payments/{id}/receipt", async (string id, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
+        {
+            var receipt = await paymentService.GetReceiptAsync(id, TenantScope.From(userPrincipal));
+            return receipt is not null ? Results.Ok(receipt) : Results.NotFound();
+        });
+
         api.MapPost("/payments/{id}/void", async (string id, PaymentVoidRequest request, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
         {
             request = request with { ChangedBy = userPrincipal.Identity?.Name ?? request.ChangedBy };

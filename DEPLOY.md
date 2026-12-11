@@ -71,11 +71,10 @@ Deploy sirf `main` branch se hoga, aur tabhi hoga jab saare tests pass hon.
 1. Bootstrap username/password se login karo.
 2. Upar right menu → **Change password** → naya password rakho.
 3. Render → service → **Environment** → `Bootstrap__SuperAdminPassword` **delete** karo → Save. (Ab ye kabhi kaam nahi aayega; user pehle se bana hua hai.)
-4. App mein:
-   - **Schools** → apna school banao (naam, academic year, start month).
-   - School ke andar classes banao.
-   - **Users** → school ka Admin aur Staff banao.
-   - Fee structures, transport fees, charge rules set karo, phir students add/import karo.
+4. App mein: **School Config** → **Set up new school**. Wizard ek-ek karke school, classes (Nursery–Class 12 quick fill),
+   har class ki monthly tuition, transport (optional) aur pehla Admin banata hai; har step turant save hota hai, adhoora
+   setup baad mein **Continue setup** se poora karo. Phir Staff users, charge rules set karo aur students add/import karo.
+   (Built-in charge types — Tuition, Transport, Admission Fee — app start hote hi apne aap ban jaate hain.)
 
 ---
 

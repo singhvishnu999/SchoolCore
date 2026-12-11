@@ -114,6 +114,9 @@ public class SchoolFeeContext : DbContext
         builder.Entity<Payment>().HasIndex(x => x.StudentId);
         builder.Entity<PaymentAllocation>().HasIndex(x => x.StudentChargeId);
 
+        // The audit history of one record (e.g. a student's profile History tab: ?table=students&recordId=...).
+        builder.Entity<AuditLogEntry>().HasIndex(x => new { x.RecordId, x.TableName });
+
         // Diagnostic log only: deliberately no foreign keys, so it can never cascade into students or financial data.
         builder.Entity<StudentDuplicateLog>().HasIndex(x => new { x.SchoolId, x.AdmissionNo });
 

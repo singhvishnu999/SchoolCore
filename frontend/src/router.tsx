@@ -24,6 +24,7 @@ const FeeStructuresPage = lazyPage(() => import('@/pages/FeeStructuresPage'), 'F
 const AuditLogPage = lazyPage(() => import('@/pages/AuditLogPage'), 'AuditLogPage')
 const ExtraChargesPage = lazyPage(() => import('@/pages/ExtraChargesPage'), 'ExtraChargesPage')
 const SchoolsPage = lazyPage(() => import('@/pages/SchoolsPage'), 'SchoolsPage')
+const SchoolSetupWizardPage = lazyPage(() => import('@/pages/SchoolSetupWizardPage'), 'SchoolSetupWizardPage')
 const UsersPage = lazyPage(() => import('@/pages/UsersPage'), 'UsersPage')
 
 export const PAGE_LOADING_LABEL = 'Loading page…'
@@ -50,6 +51,9 @@ export const routes: RouteObject[] = [
           { path: '/extra-charges', element: page(<ExtraChargesPage />) },
           // SuperAdmin manages every school; an Admin gets "My School" (only their own). Staff: no access.
           { path: '/schools', element: page(<RoleGuard roles={['SuperAdmin', 'Admin']}><SchoolsPage /></RoleGuard>) },
+          // New-school setup wizard: SuperAdmin only (create at /schools/new, resume at /schools/:id/setup).
+          { path: '/schools/new', element: page(<RoleGuard roles={['SuperAdmin']}><SchoolSetupWizardPage /></RoleGuard>) },
+          { path: '/schools/:id/setup', element: page(<RoleGuard roles={['SuperAdmin']}><SchoolSetupWizardPage /></RoleGuard>) },
           { path: '/collect-fee', element: page(<RoleGuard roles={['SuperAdmin', 'Admin', 'Staff']}><CollectFeePage /></RoleGuard>) },
           { path: '/receipts/:id', element: page(<ReceiptPage />) },
           { path: '/defaulters', element: page(<DefaultersPage />) },

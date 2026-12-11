@@ -10,7 +10,7 @@ public record StudentDto(
     string Name,
     string ClassId,
     string ClassName,
-    string? Dob,
+    DateOnly? Dob,
     string? FatherName,
     string? MotherName,
     string? Gender,
@@ -25,7 +25,7 @@ public record StudentDto(
     bool BirthCertificateSubmitted,
     bool AadhaarSubmitted,
     string? Remarks,
-    string? AdmissionDate,
+    DateOnly? AdmissionDate,
     string Status)
 {
     public static StudentDto From(Student s) => new(

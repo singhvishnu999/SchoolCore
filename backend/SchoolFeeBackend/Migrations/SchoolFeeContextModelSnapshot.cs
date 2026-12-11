@@ -103,6 +103,8 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("RecordId", "TableName");
+
                     b.ToTable("AuditLogEntries");
                 });
 
@@ -408,8 +410,8 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("Address")
                         .HasColumnType("text");
 
-                    b.Property<string>("AdmissionDate")
-                        .HasColumnType("text");
+                    b.Property<DateOnly?>("AdmissionDate")
+                        .HasColumnType("date");
 
                     b.Property<decimal?>("AdmissionFee")
                         .HasPrecision(12, 2)
@@ -432,8 +434,8 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("ContactNo")
                         .HasColumnType("text");
 
-                    b.Property<string>("Dob")
-                        .HasColumnType("text");
+                    b.Property<DateOnly?>("Dob")
+                        .HasColumnType("date");
 
                     b.Property<string>("FatherName")
                         .HasColumnType("text");

@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
-import { schoolsApi, studentsApi } from '@/api'
+import { feeStructuresApi, schoolsApi, studentsApi, usersApi } from '@/api'
 import { RoleGuard } from '@/components/common/Guards'
 import { LoadingBlock, EmptyState } from '@/components/common/States'
 import { useConfirm } from '@/components/common/ConfirmDialog'
 import { getErrorMessage } from '@/lib/errors'
 import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
-import type { School } from '@/types'
+import { setupStatusFor } from '@/lib/schoolSetup'
+import type { AppUser, FeeStructure, School } from '@/types'
 
 /**
  * SuperAdmin: every school (add / edit / delete) and the classes of any school.
@@ -45,6 +47,12 @@ function SchoolsContent() {
   // The API returns only the Admin's own school; never render another one even if it didn't.
   const schools = superAdmin ? allSchools : allSchools?.filter((school) => !!user?.schoolId && school.id === user.schoolId)
   const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  // SuperAdmin: which schools still need setting up (no classes, a class without fee structure, or no Admin).
+  const { data: feeStructures } = useQuery({ queryKey: ['fee-structures', tenantKey], queryFn: feeStructuresApi.list, enabled: superAdmin })
+  const { data: users } = useQuery({ queryKey: ['users', tenantKey], queryFn: usersApi.list, enabled: superAdmin })
+  const setupStatusKnown = superAdmin && Array.isArray(classes) && Array.isArray(feeStructures) && Array.isArray(users)
+  const setupIncomplete = (schoolId: string) =>
+    setupStatusKnown && !setupStatusFor(schoolId, { classes, feeStructures: feeStructures as FeeStructure[], users: users as AppUser[] }).complete
   const confirm = useConfirm()
 
   const formState = useMemo(
@@ -288,10 +296,19 @@ function SchoolsContent() {
   return (
     <div className="space-y-4">
       <div className="card p-5">
-        <p className="font-display text-lg font-semibold text-ledger-ink">{superAdmin ? 'Schools' : 'My School'}</p>
-        <p className="text-sm text-ledger-muted mt-1">
-          {superAdmin ? 'Configure school profiles, academic years, and active status.' : "View and update your school's profile, academic year, and classes."}
-        </p>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="flex-1 min-w-0">
+            <p className="font-display text-lg font-semibold text-ledger-ink">{superAdmin ? 'Schools' : 'My School'}</p>
+            <p className="text-sm text-ledger-muted mt-1">
+              {superAdmin ? 'Configure school profiles, academic years, and active status.' : "View and update your school's profile, academic year, and classes."}
+            </p>
+          </div>
+          {superAdmin ? (
+            <Link to="/schools/new" className="btn-gold">
+              Set up new school
+            </Link>
+          ) : null}
+        </div>
         {schoolMessage ? <p role="status" className="mt-2 text-sm text-ledger-muted">{schoolMessage}</p> : null}
       </div>
 
@@ -419,6 +436,11 @@ function SchoolsContent() {
                       <td>{school.status}</td>
                       <td className="text-right">
                         <div className="flex justify-end gap-3">
+                          {superAdmin && setupIncomplete(school.id) ? (
+                            <Link to={`/schools/${school.id}/setup`} className="text-sm font-semibold text-ledger-goldDark hover:underline" aria-label={`Continue setup of ${school.name}`}>
+                              Continue setup
+                            </Link>
+                          ) : null}
                           {canEdit ? (
                             <button type="button" className="text-sm font-semibold text-ledger-goldDark hover:underline" onClick={() => startEdit(school)}>
                               Edit

@@ -1,91 +1,136 @@
-import { useParams, Link } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { paymentsApi, schoolsApi } from '@/api'
+import { paymentsApi } from '@/api'
 import { useAuth } from '@/context/AuthContext'
 import { LoadingBlock, EmptyState, ErrorState } from '@/components/common/States'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { ReceiptDocument } from '@/components/receipt/ReceiptDocument'
 import { getErrorMessage, isNotFoundError } from '@/lib/errors'
-import { isSuperAdmin, useTenantKey } from '@/lib/tenant'
+import { useTenantKey } from '@/lib/tenant'
+import { RECEIPT_LAYOUTS, getReceiptLayout, setReceiptLayout, type ReceiptLayout } from '@/lib/devicePrefs'
+import { cx } from '@/lib/utils'
+
+const PX_PER_MM = 96 / 25.4
+
+/**
+ * @page rules for the chosen layout. Thermal rolls have no fixed page length, so the page is sized to the measured
+ * receipt (plus slack): the whole receipt prints on one "page" with no cut-off and no blank paper fed after it.
+ */
+export function receiptPageCss(layout: ReceiptLayout, contentHeightMm: number | null): string {
+  const page = layout === 'a5'
+    ? '@page { size: A5 portrait; margin: 10mm; }'
+    : `@page { size: ${layout === 'thermal58' ? 58 : 80}mm ${contentHeightMm ?? 297}mm; margin: 0; }`
+  return `${page}
+@media print {
+  html, body { background: #fff !important; }
+  .min-h-screen { min-height: 0 !important; }
+  main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .receipt-doc { box-shadow: none !important; border: none !important; border-radius: 0 !important; margin: 0 !important; break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .receipt-doc.receipt-thermal, .receipt-doc.receipt-thermal * { color: #000 !important; }
+  ${layout === 'a5' ? '.receipt-doc { max-width: none !important; padding: 0 !important; }' : ''}
+}`
+}
 
 export function ReceiptPage() {
   const { id = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
   const { user } = useAuth()
   const tenantKey = useTenantKey()
-  // A payment of another school is a 404 from the API, shown as "Receipt not found".
-  const { data: payment, isLoading, isError, error, refetch } = useQuery({ queryKey: ['payment', id, tenantKey], queryFn: () => paymentsApi.get(id) })
-  // For Admin/Staff the API lists only their own school; only that one is ever used for the letterhead.
-  const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list })
-  const school = payment && (isSuperAdmin(user) || payment.schoolId === user?.schoolId)
-    ? schools?.find((s: { id: string }) => s.id === payment.schoolId)
-    : undefined
-  const schoolName = school?.name || user?.schoolName || 'School Fee Receipt'
+  // A payment of another school is a 404 from the API, shown as "Receipt not found". The letterhead in the response is
+  // always the payment's own school.
+  const { data: receipt, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['payment', id, 'receipt', tenantKey],
+    queryFn: () => paymentsApi.receipt(id),
+  })
+
+  const [layout, setLayout] = useState<ReceiptLayout>(getReceiptLayout)
+  const chooseLayout = (next: ReceiptLayout) => {
+    setLayout(next)
+    setReceiptLayout(next)
+  }
+
+  const documentRef = useRef<HTMLDivElement>(null)
+  const [heightMm, setHeightMm] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const height = documentRef.current?.getBoundingClientRect().height ?? 0
+    setHeightMm(height > 0 ? Math.ceil(height / PX_PER_MM) + 8 : null)
+  }, [receipt, layout])
+
+  const nextStudentRef = useRef<HTMLButtonElement>(null)
+  const print = useCallback(() => {
+    window.print()
+    nextStudentRef.current?.focus()
+  }, [])
+
+  // /receipts/:id?print=1 (after collecting a fee): print once the receipt has loaded, exactly once. The flag is
+  // dropped from the URL so a refresh or Back does not print again.
+  const printRequested = searchParams.get('print') === '1'
+  const autoPrinted = useRef(false)
+  const printTimer = useRef<number>()
+  useEffect(() => {
+    if (!receipt || !printRequested || autoPrinted.current) return
+    autoPrinted.current = true
+    // Let the @page rules and the measured height land in the DOM before the dialog opens.
+    printTimer.current = window.setTimeout(() => {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current)
+        next.delete('print')
+        return next
+      }, { replace: true })
+      print()
+    }, 50)
+  }, [receipt, printRequested, print, setSearchParams])
+  useEffect(() => () => window.clearTimeout(printTimer.current), [])
 
   if (isLoading) return <LoadingBlock />
   if (isError && !isNotFoundError(error)) {
     return <ErrorState title="Receipt unavailable" hint={getErrorMessage(error, 'Server is unreachable. Please try again.')} onRetry={() => refetch()} />
   }
-  if (!payment) return <EmptyState title="Receipt not found" hint="It may have been removed, or it belongs to another school." />
+  if (!receipt) return <EmptyState title="Receipt not found" hint="It may have been removed, or it belongs to another school." />
+
+  const { payment } = receipt
+  const fallbackSchoolName = user?.schoolId === payment.schoolId ? user?.schoolName : undefined
 
   return (
-    <div className="max-w-xl mx-auto">
-      <div className="flex justify-between items-center mb-4 print:hidden">
+    <div className="mx-auto max-w-3xl">
+      <style>{receiptPageCss(layout, heightMm)}</style>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <Link to={`/students/${payment.studentId}`} className="text-sm text-ledger-goldDark hover:underline">← Back to ledger</Link>
-        <button onClick={() => window.print()} className="btn-secondary">Print Receipt</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" ref={nextStudentRef} onClick={() => navigate('/collect-fee')} className="btn-secondary">
+            Next student
+          </button>
+          <button type="button" onClick={print} className="btn-gold">Print Receipt</button>
+        </div>
       </div>
 
-      <div className="card p-8 bg-white">
-        <div className="text-center border-b border-dashed border-ledger-line pb-4 mb-4">
-          <p className="font-display text-xl font-semibold text-ledger-ink">{schoolName}</p>
-          {(school?.address || school?.location) && (
-            <p className="text-xs text-ledger-muted">{school.address || school.location}</p>
-          )}
-          <p className="mt-2 text-sm font-mono tracking-wide text-ledger-goldDark">Receipt No. {payment.receiptNo}</p>
-          {payment.status === 'Voided' && (
-            <p className="mt-2 inline-block rounded border-2 border-ledger-rust px-3 py-0.5 text-sm font-bold uppercase tracking-widest text-ledger-rust">
-              Voided — not valid
-            </p>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-y-2 text-sm mb-4">
-          <div><span className="text-ledger-muted">Student</span><p className="font-medium">{payment.studentName}</p></div>
-          <div><span className="text-ledger-muted">Admission No.</span><p className="font-medium">{payment.admissionNo}</p></div>
-          <div><span className="text-ledger-muted">Class</span><p className="font-medium">{payment.className}</p></div>
-          <div><span className="text-ledger-muted">Date</span><p className="font-medium">{formatDate(payment.paymentDate)}</p></div>
-          <div><span className="text-ledger-muted">Mode</span><p className="font-medium">{payment.mode}</p></div>
-          <div><span className="text-ledger-muted">Received By</span><p className="font-medium">{payment.receivedBy}</p></div>
-        </div>
-
-        <table className="w-full text-sm mb-4">
-          <thead>
-            <tr className="border-b border-ledger-line text-xs uppercase tracking-wide text-ledger-muted">
-              <th className="text-left py-1.5">Applied Against</th>
-              <th className="text-right py-1.5">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {payment.allocations.map((a) => (
-              <tr key={a.id} className="border-b border-ledger-line/60">
-                <td className="py-1.5">{a.chargeTypeName}</td>
-                <td className="py-1.5 text-right font-mono">{formatCurrency(a.amountApplied)}</td>
-              </tr>
-            ))}
-            {payment.concessionGiven > 0 && (
-              <tr className="border-b border-ledger-line/60 text-ledger-moss">
-                <td className="py-1.5">Concession</td>
-                <td className="py-1.5 text-right font-mono">− {formatCurrency(payment.concessionGiven)}</td>
-              </tr>
+      <fieldset className="mb-4 flex flex-wrap items-center gap-2 text-sm print:hidden">
+        <legend className="sr-only">Receipt layout</legend>
+        <span className="text-ledger-muted" aria-hidden>Layout:</span>
+        {RECEIPT_LAYOUTS.map((option) => (
+          <label
+            key={option.value}
+            className={cx(
+              'cursor-pointer rounded-full border px-3 py-1 focus-within:ring-2 focus-within:ring-ledger-gold',
+              layout === option.value ? 'border-ledger-ink bg-ledger-ink text-ledger-paper' : 'border-ledger-line bg-white text-ledger-ink hover:bg-ledger-paperDark',
             )}
-          </tbody>
-        </table>
+          >
+            <input
+              type="radio"
+              name="receipt-layout"
+              value={option.value}
+              checked={layout === option.value}
+              onChange={() => chooseLayout(option.value)}
+              className="sr-only"
+            />
+            {option.label}
+          </label>
+        ))}
+        <span className="text-xs text-ledger-muted">Remembered on this computer.</span>
+      </fieldset>
 
-        <div className="flex justify-between items-center border-t-2 border-ledger-ink pt-3">
-          <span className="font-display font-semibold text-ledger-ink">Total Received</span>
-          <span className="font-display text-2xl font-semibold text-ledger-ink">{formatCurrency(payment.amountReceived)}</span>
-        </div>
-
-        <p className="text-center text-xs text-ledger-muted mt-6">Computer-generated receipt. No signature required.</p>
-      </div>
+      <ReceiptDocument ref={documentRef} receipt={receipt} layout={layout} fallbackSchoolName={fallbackSchoolName} />
     </div>
   )
 }
