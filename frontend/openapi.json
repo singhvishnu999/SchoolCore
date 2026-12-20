@@ -5,6 +5,227 @@
     "version": "v1"
   },
   "paths": {
+    "/api/academic-year/rollover/preview": {
+      "get": {
+        "tags": [
+          "Academic year"
+        ],
+        "operationId": "PreviewAcademicYearRollover",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloverPreviewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/academic-year/rollover": {
+      "post": {
+        "tags": [
+          "Academic year"
+        ],
+        "operationId": "RunAcademicYearRollover",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RolloverExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloverSummaryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/academic-year/rollovers": {
+      "get": {
+        "tags": [
+          "Academic year"
+        ],
+        "operationId": "ListAcademicYearRollovers",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RolloverSummaryDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audit-log": {
       "get": {
         "tags": [
@@ -1520,6 +1741,421 @@
         }
       }
     },
+    "/api/reports/daily-collection": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetDailyCollectionReport",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyCollectionReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/collection-summary": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetCollectionSummaryReport",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "academicYear",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSummaryReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/class-dues": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetClassDuesReport",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassDuesReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/defaulters": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetDefaulterReport",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "classId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaulterReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/concessions": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetConcessionReport",
+        "parameters": [
+          {
+            "name": "schoolId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConcessionReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/schools": {
       "get": {
         "tags": [
@@ -2193,6 +2829,76 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/reminders": {
+      "post": {
+        "tags": [
+          "Student fees"
+        ],
+        "operationId": "RecordStudentReminder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderLogRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderLogDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3581,6 +4287,80 @@
         },
         "additionalProperties": false
       },
+      "ClassDuesReportDto": {
+        "required": [
+          "asOf",
+          "classes",
+          "generatedAt",
+          "school",
+          "totals"
+        ],
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/ReportSchoolDto"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassDuesRowDto"
+            }
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ClassDuesRowDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClassDuesRowDto": {
+        "required": [
+          "chargedToDate",
+          "classId",
+          "className",
+          "collected",
+          "outstanding",
+          "studentCount",
+          "studentsWithDues"
+        ],
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
+          },
+          "studentCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "studentsWithDues": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "chargedToDate": {
+            "type": "number",
+            "format": "double"
+          },
+          "collected": {
+            "type": "number",
+            "format": "double"
+          },
+          "outstanding": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "ClassRoom": {
         "required": [
           "id",
@@ -3652,6 +4432,108 @@
         },
         "additionalProperties": false
       },
+      "CollectionSummaryReportDto": {
+        "required": [
+          "academicYear",
+          "byChargeType",
+          "from",
+          "generatedAt",
+          "months",
+          "school",
+          "to",
+          "totals"
+        ],
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/ReportSchoolDto"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "academicYear": {
+            "type": "string",
+            "nullable": true
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionSummaryRowDto"
+            }
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CollectionSummaryRowDto"
+          },
+          "byChargeType": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTotalDto"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CollectionSummaryRowDto": {
+        "required": [
+          "admission",
+          "collected",
+          "concession",
+          "month",
+          "other",
+          "receiptCount",
+          "settled",
+          "transport",
+          "tuition"
+        ],
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string"
+          },
+          "receiptCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "tuition": {
+            "type": "number",
+            "format": "double"
+          },
+          "transport": {
+            "type": "number",
+            "format": "double"
+          },
+          "admission": {
+            "type": "number",
+            "format": "double"
+          },
+          "other": {
+            "type": "number",
+            "format": "double"
+          },
+          "settled": {
+            "type": "number",
+            "format": "double"
+          },
+          "concession": {
+            "type": "number",
+            "format": "double"
+          },
+          "collected": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "ConcessionDto": {
         "required": [
           "admissionNo",
@@ -3691,13 +4573,287 @@
         },
         "additionalProperties": false
       },
+      "ConcessionReportDto": {
+        "required": [
+          "byApprover",
+          "concessions",
+          "from",
+          "generatedAt",
+          "school",
+          "to",
+          "totalConcession"
+        ],
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/ReportSchoolDto"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "concessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConcessionReportRowDto"
+            }
+          },
+          "totalConcession": {
+            "type": "number",
+            "format": "double"
+          },
+          "byApprover": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTotalDto"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConcessionReportRowDto": {
+        "required": [
+          "admissionNo",
+          "amountReceived",
+          "approvedBy",
+          "className",
+          "concession",
+          "paymentDate",
+          "paymentId",
+          "receiptNo",
+          "remarks",
+          "studentId",
+          "studentName"
+        ],
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string"
+          },
+          "receiptNo": {
+            "type": "string"
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "studentId": {
+            "type": "string"
+          },
+          "studentName": {
+            "type": "string"
+          },
+          "admissionNo": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "className": {
+            "type": "string"
+          },
+          "amountReceived": {
+            "type": "number",
+            "format": "double"
+          },
+          "concession": {
+            "type": "number",
+            "format": "double"
+          },
+          "approvedBy": {
+            "type": "string"
+          },
+          "remarks": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "DailyCollectionDayDto": {
+        "required": [
+          "amount",
+          "date",
+          "receiptCount"
+        ],
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "receiptCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amount": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DailyCollectionReceiptDto": {
+        "required": [
+          "admissionNo",
+          "amountReceived",
+          "className",
+          "collectedAt",
+          "concessionGiven",
+          "mode",
+          "paymentDate",
+          "paymentId",
+          "receiptNo",
+          "receivedBy",
+          "status",
+          "studentId",
+          "studentName"
+        ],
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string"
+          },
+          "receiptNo": {
+            "type": "string"
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "collectedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "studentId": {
+            "type": "string"
+          },
+          "studentName": {
+            "type": "string"
+          },
+          "admissionNo": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "className": {
+            "type": "string"
+          },
+          "amountReceived": {
+            "type": "number",
+            "format": "double"
+          },
+          "concessionGiven": {
+            "type": "number",
+            "format": "double"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "receivedBy": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DailyCollectionReportDto": {
+        "required": [
+          "byCollector",
+          "byDay",
+          "byMode",
+          "from",
+          "generatedAt",
+          "receiptCount",
+          "receipts",
+          "school",
+          "to",
+          "totalCollected",
+          "totalConcession",
+          "voidedAmount",
+          "voidedCount"
+        ],
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/ReportSchoolDto"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DailyCollectionReceiptDto"
+            }
+          },
+          "receiptCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCollected": {
+            "type": "number",
+            "format": "double"
+          },
+          "totalConcession": {
+            "type": "number",
+            "format": "double"
+          },
+          "voidedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "voidedAmount": {
+            "type": "number",
+            "format": "double"
+          },
+          "byMode": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTotalDto"
+            }
+          },
+          "byCollector": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTotalDto"
+            }
+          },
+          "byDay": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DailyCollectionDayDto"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "DefaulterDto": {
         "required": [
           "admissionNo",
           "balance",
           "className",
           "contactNo",
+          "fatherName",
           "name",
+          "schoolId",
           "studentId"
         ],
         "type": "object",
@@ -3722,6 +4878,117 @@
           "balance": {
             "type": "number",
             "format": "double"
+          },
+          "schoolId": {
+            "type": "string"
+          },
+          "fatherName": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "DefaulterReportDto": {
+        "required": [
+          "asOf",
+          "classId",
+          "className",
+          "generatedAt",
+          "school",
+          "students",
+          "totalOutstanding"
+        ],
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/ReportSchoolDto"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "classId": {
+            "type": "string",
+            "nullable": true
+          },
+          "className": {
+            "type": "string",
+            "nullable": true
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "students": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefaulterReportRowDto"
+            }
+          },
+          "totalOutstanding": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DefaulterReportRowDto": {
+        "required": [
+          "admissionNo",
+          "chargedToDate",
+          "classId",
+          "className",
+          "collected",
+          "contactNo",
+          "fatherName",
+          "name",
+          "oldestDueDate",
+          "outstanding",
+          "studentId"
+        ],
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string"
+          },
+          "admissionNo": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fatherName": {
+            "type": "string",
+            "nullable": true
+          },
+          "classId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
+          },
+          "contactNo": {
+            "type": "string",
+            "nullable": true
+          },
+          "chargedToDate": {
+            "type": "number",
+            "format": "double"
+          },
+          "collected": {
+            "type": "number",
+            "format": "double"
+          },
+          "outstanding": {
+            "type": "number",
+            "format": "double"
+          },
+          "oldestDueDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -4348,6 +5615,101 @@
         },
         "additionalProperties": false
       },
+      "ReminderLogDto": {
+        "required": [
+          "asOf",
+          "balance",
+          "channel",
+          "sentAt",
+          "sentBy",
+          "studentId"
+        ],
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "balance": {
+            "type": "number",
+            "format": "double"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "sentBy": {
+            "type": "string"
+          },
+          "sentAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReminderLogRequest": {
+        "required": [
+          "channel"
+        ],
+        "type": "object",
+        "properties": {
+          "channel": {
+            "minLength": 1,
+            "pattern": "WhatsApp|Letter",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReportSchoolDto": {
+        "required": [
+          "address",
+          "currentAcademicYear",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "currentAcademicYear": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReportTotalDto": {
+        "required": [
+          "amount",
+          "label",
+          "receiptCount"
+        ],
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "receiptCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amount": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "ResetPasswordRequest": {
         "required": [
           "newPassword"
@@ -4358,6 +5720,320 @@
             "maxLength": 100,
             "minLength": 0,
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverClassDto": {
+        "required": [
+          "classId",
+          "className",
+          "hasFeeStructure",
+          "monthlyTuitionFee",
+          "nextClassId",
+          "nextClassName",
+          "sortOrder",
+          "studentCount"
+        ],
+        "type": "object",
+        "properties": {
+          "classId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "studentCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nextClassId": {
+            "type": "string",
+            "nullable": true
+          },
+          "nextClassName": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasFeeStructure": {
+            "type": "boolean"
+          },
+          "monthlyTuitionFee": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverClassMappingRequest": {
+        "required": [
+          "fromClassId"
+        ],
+        "type": "object",
+        "properties": {
+          "fromClassId": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "toClassId": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverExecuteRequest": {
+        "required": [
+          "classMappings",
+          "copyChargeRules",
+          "expectedCurrentAcademicYear",
+          "targetAcademicYear"
+        ],
+        "type": "object",
+        "properties": {
+          "schoolId": {
+            "type": "string",
+            "nullable": true
+          },
+          "expectedCurrentAcademicYear": {
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string"
+          },
+          "targetAcademicYear": {
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string"
+          },
+          "classMappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloverClassMappingRequest"
+            }
+          },
+          "studentOverrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloverStudentOverrideRequest"
+            },
+            "nullable": true
+          },
+          "copyChargeRules": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverPreviewDto": {
+        "required": [
+          "academicYearStartMonth",
+          "classes",
+          "currentAcademicYear",
+          "currentYearChargeRules",
+          "newYearStartDate",
+          "schoolId",
+          "schoolName",
+          "students",
+          "targetAcademicYear",
+          "targetYearChargeRules",
+          "totalOutstanding",
+          "warnings"
+        ],
+        "type": "object",
+        "properties": {
+          "schoolId": {
+            "type": "string"
+          },
+          "schoolName": {
+            "type": "string"
+          },
+          "currentAcademicYear": {
+            "type": "string"
+          },
+          "targetAcademicYear": {
+            "type": "string"
+          },
+          "academicYearStartMonth": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "newYearStartDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloverClassDto"
+            }
+          },
+          "students": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloverStudentDto"
+            }
+          },
+          "totalOutstanding": {
+            "type": "number",
+            "format": "double"
+          },
+          "currentYearChargeRules": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "targetYearChargeRules": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverStudentDto": {
+        "required": [
+          "admissionNo",
+          "classId",
+          "className",
+          "defaultAction",
+          "fatherName",
+          "name",
+          "outstandingBalance",
+          "studentId",
+          "transportArea"
+        ],
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string"
+          },
+          "admissionNo": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fatherName": {
+            "type": "string",
+            "nullable": true
+          },
+          "classId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
+          },
+          "transportArea": {
+            "type": "string",
+            "nullable": true
+          },
+          "outstandingBalance": {
+            "type": "number",
+            "format": "double"
+          },
+          "defaultAction": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverStudentOverrideRequest": {
+        "required": [
+          "action",
+          "studentId"
+        ],
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "action": {
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloverSummaryDto": {
+        "required": [
+          "chargeRulesCopied",
+          "chargesCreated",
+          "detainedCount",
+          "fromYear",
+          "graduatedCount",
+          "id",
+          "leftCount",
+          "oldDuesCarriedForward",
+          "promotedCount",
+          "runAt",
+          "runBy",
+          "schoolId",
+          "toYear"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "schoolId": {
+            "type": "string"
+          },
+          "fromYear": {
+            "type": "string"
+          },
+          "toYear": {
+            "type": "string"
+          },
+          "runAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runBy": {
+            "type": "string"
+          },
+          "promotedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "detainedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "graduatedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "leftCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "chargesCreated": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "chargeRulesCopied": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "oldDuesCarriedForward": {
+            "type": "number",
+            "format": "double"
           }
         },
         "additionalProperties": false
@@ -5322,6 +6998,9 @@
   },
   "tags": [
     {
+      "name": "Academic year"
+    },
+    {
       "name": "Audit log"
     },
     {
@@ -5347,6 +7026,9 @@
     },
     {
       "name": "Payments"
+    },
+    {
+      "name": "Reports"
     },
     {
       "name": "Schools"

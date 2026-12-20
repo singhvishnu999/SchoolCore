@@ -94,7 +94,7 @@ public class DashboardService
         {
             var (_, balance) = FeeBalance.DueToDate(chargesByStudent[student.Id], appliedByCharge, today);
             if (balance <= 0) continue;
-            defaulters.Add(new DefaulterDto(student.Id, student.AdmissionNo, student.Name, student.ClassName, student.ContactNo, balance));
+            defaulters.Add(new DefaulterDto(student.Id, student.AdmissionNo, student.Name, student.ClassName, student.ContactNo, balance, student.SchoolId, student.FatherName));
         }
 
         return defaulters.OrderByDescending(d => d.Balance).ToList();

@@ -220,9 +220,12 @@ builder.Services.AddScoped<ReferenceService>();
 builder.Services.AddScoped<TransportFeeService>();
 builder.Services.AddScoped<FeeStructureService>();
 builder.Services.AddScoped<DashboardService>();
+builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<AuditLogService>();
 builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<StudentImportService>();
+builder.Services.AddScoped<AcademicYearRolloverService>();
+builder.Services.AddScoped<ReminderService>();
 
 var app = builder.Build();
 
@@ -369,8 +372,11 @@ app.MapReferenceEndpoints();
 app.MapTransportFeeEndpoints();
 app.MapFeeStructureEndpoints();
 app.MapDashboardEndpoints();
+app.MapReportEndpoints();
 app.MapAuditLogEndpoints();
 app.MapUserEndpoints();
+app.MapAcademicYearEndpoints();
+app.MapReminderEndpoints();
 
 if (serveSpa)
 {

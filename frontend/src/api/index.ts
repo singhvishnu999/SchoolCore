@@ -73,6 +73,9 @@ export const studentsApi = {
     callApi('put', '/api/students/{id}/charges/{chargeId}', { path: { id, chargeId }, body: input }),
   deleteCharge: (id: string, chargeId: string) =>
     callApi('delete', '/api/students/{id}/charges/{chargeId}', { path: { id, chargeId } }),
+  /** Records (as a History entry) that a fee reminder went out; the message itself is sent from the user's phone/printer. */
+  recordReminder: (id: string, channel: 'WhatsApp' | 'Letter') =>
+    callApi('post', '/api/students/{id}/reminders', { path: { id }, body: { channel } }),
 }
 
 export const paymentsApi = {
@@ -87,6 +90,17 @@ export const dashboardsApi = {
   executive: () => callApi('get', '/api/dashboards/executive'),
   defaulters: () => callApi('get', '/api/dashboards/defaulters'),
   concessions: () => callApi('get', '/api/dashboards/concessions'),
+}
+
+/** Accountant reports (one school each: `schoolId` is only sent by a SuperAdmin). Dates are yyyy-MM-dd (IST). */
+export const reportsApi = {
+  dailyCollection: (query: QueryParams<'/api/reports/daily-collection', 'get'>) =>
+    callApi('get', '/api/reports/daily-collection', { query }),
+  collectionSummary: (query: QueryParams<'/api/reports/collection-summary', 'get'>) =>
+    callApi('get', '/api/reports/collection-summary', { query }),
+  classDues: (query: QueryParams<'/api/reports/class-dues', 'get'>) => callApi('get', '/api/reports/class-dues', { query }),
+  defaulters: (query: QueryParams<'/api/reports/defaulters', 'get'>) => callApi('get', '/api/reports/defaulters', { query }),
+  concessions: (query: QueryParams<'/api/reports/concessions', 'get'>) => callApi('get', '/api/reports/concessions', { query }),
 }
 
 export const chargeRulesApi = {
@@ -139,6 +153,13 @@ export const schoolsApi = {
   create: (input: SchoolInput) => callApi('post', '/api/schools', { body: input }),
   update: (id: string, input: RequestBody<'/api/schools/{id}', 'put'>) => callApi('put', '/api/schools/{id}', { path: { id }, body: input }),
   delete: (id: string) => callApi('delete', '/api/schools/{id}', { path: { id } }),
+}
+
+/** Start new academic year. `schoolId` is required for a SuperAdmin and must be omitted (or their own) for an Admin. */
+export const academicYearApi = {
+  preview: (schoolId?: string) => callApi('get', '/api/academic-year/rollover/preview', { query: { schoolId } }),
+  run: (input: RequestBody<'/api/academic-year/rollover', 'post'>) => callApi('post', '/api/academic-year/rollover', { body: input }),
+  history: (schoolId?: string) => callApi('get', '/api/academic-year/rollovers', { query: { schoolId } }),
 }
 
 export { apiClient }

@@ -2,11 +2,14 @@ name: Database backup
 
 # Weekly encrypted backup of the production database (Monday ~02:00 IST) plus on-demand runs.
 # The repository is public, so the dump is ENCRYPTED with a passphrase before it is stored as a workflow artifact.
+# Every backup is then PROVED restorable: it is decrypted and restored into a throwaway PostgreSQL 17 container in the
+# same job, and every table's row count and the latest migration are compared with the live database. The job fails if
+# they do not match. Only table names, row counts and the migration id are printed: never data, URLs or the passphrase.
 #
 # Repository secrets (Settings > Secrets and variables > Actions > Secrets):
 #   BACKUP_DATABASE_URL  the database URL from Neon (postgresql://user:pass@host/db?sslmode=require)
 #   BACKUP_PASSPHRASE    a long passphrase; keep a copy somewhere safe — without it the backups cannot be restored
-# Restore steps are in DEPLOY.md.
+# Restore steps are in DEPLOY.md (scripts/restore-backup.sh).
 on:
   schedule:
     - cron: "30 20 * * 0"
@@ -18,10 +21,25 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      # Throwaway database for the restore check; lives only inside this job (not a secret).
+      RESTORE_CHECK_URL: postgresql://postgres:restorecheck@localhost:5432/restorecheck
+    services:
+      restorecheck:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restorecheck
+          POSTGRES_DB: restorecheck
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Check configuration
         id: config
@@ -32,6 +50,13 @@ jobs:
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Check out the restore script
+        if: steps.config.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
 
       - name: Install PostgreSQL 17 client
         if: steps.config.outputs.enabled == 'true'
@@ -47,8 +72,13 @@ jobs:
           set -euo pipefail
           umask 077
           name="schoolcore-$(date -u +%Y-%m-%d)"
+          # Row counts of the live database just before and just after the dump (counts only, kept out of the log
+          # until compared): rows written meanwhile make the restored count land between the two.
+          bash scripts/restore-backup.sh --summary "$BACKUP_DATABASE_URL" > "$RUNNER_TEMP/source-before.tsv"
           /usr/lib/postgresql/17/bin/pg_dump "$BACKUP_DATABASE_URL" --format=custom --no-owner --no-privileges -f "$name.dump"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+          bash scripts/restore-backup.sh --summary "$BACKUP_DATABASE_URL" > "$RUNNER_TEMP/source-after.tsv"
+          # The passphrase goes to gpg through a pipe (printf is a shell builtin), never as a process argument.
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
             --symmetric --cipher-algo AES256 -o "$name.dump.gpg" "$name.dump"
           shred -u "$name.dump"
           ls -lh "$name.dump.gpg"
@@ -62,3 +92,29 @@ jobs:
           path: ${{ env.BACKUP_FILE }}
           retention-days: 90
           if-no-files-found: error
+
+      # Kept even if this check fails (a backup that cannot be verified is still better than none), but the job goes
+      # red so the failure is noticed.
+      - name: Prove the backup restores (throwaway PostgreSQL 17)
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: |
+          set -euo pipefail
+          # Exactly what DEPLOY.md tells a person to do: decrypt the artifact with the passphrase, restore into an
+          # empty database, then compare every table's row count and the latest migration with the source.
+          bash scripts/restore-backup.sh \
+            --expect "$RUNNER_TEMP/source-before.tsv" --expect "$RUNNER_TEMP/source-after.tsv" \
+            "$BACKUP_FILE" "$RESTORE_CHECK_URL"
+          # The restore refuses a database that already has tables (no --force).
+          set +e
+          bash scripts/restore-backup.sh "$BACKUP_FILE" "$RESTORE_CHECK_URL" >/dev/null 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 3 ]; then
+            echo "::error::restore-backup.sh should refuse a non-empty database (exit 3) but exited $rc"; exit 1
+          fi
+
+      - name: Remove temporary files
+        if: always() && steps.config.outputs.enabled == 'true'
+        run: rm -f "$RUNNER_TEMP"/source-*.tsv schoolcore-*.dump schoolcore-*.dump.gpg

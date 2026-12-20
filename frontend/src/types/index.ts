@@ -65,6 +65,20 @@ export type DefaulterRow = Schemas['DefaulterDto']
 
 export type ConcessionRow = Schemas['ConcessionDto']
 
+// Reports (GET /api/reports/*)
+export type ReportSchool = Schemas['ReportSchoolDto']
+export type ReportTotal = Schemas['ReportTotalDto']
+export type DailyCollectionReport = Schemas['DailyCollectionReportDto']
+export type DailyCollectionReceipt = Schemas['DailyCollectionReceiptDto']
+export type CollectionSummaryReport = Schemas['CollectionSummaryReportDto']
+export type CollectionSummaryRow = Schemas['CollectionSummaryRowDto']
+export type ClassDuesReport = Schemas['ClassDuesReportDto']
+export type ClassDuesRow = Schemas['ClassDuesRowDto']
+export type DefaulterReport = Schemas['DefaulterReportDto']
+export type DefaulterReportRow = Schemas['DefaulterReportRowDto']
+export type ConcessionReport = Schemas['ConcessionReportDto']
+export type ConcessionReportRow = Schemas['ConcessionReportRowDto']
+
 // Compile-time check that the generic PagedResult matches what the API sends for each paged endpoint.
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 type Assert<T extends true> = T

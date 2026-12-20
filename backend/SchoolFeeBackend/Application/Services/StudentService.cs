@@ -493,20 +493,23 @@ public class StudentService
         IReadOnlyDictionary<string, TransportFee> TransportByArea,
         IReadOnlyList<ChargeRule> Rules);
 
-    internal async Task<ChargeGenerationContext> LoadChargeContextAsync(string schoolId)
+    /// <param name="academicYearOverride">Generate for this academic year instead of the school's current one (the
+    /// "start new academic year" rollover generates the next year's charges before the school's year is saved).</param>
+    internal async Task<ChargeGenerationContext> LoadChargeContextAsync(string schoolId, string? academicYearOverride = null)
     {
         var school = await _db.Schools.AsNoTracking().FirstOrDefaultAsync(s => s.Id == schoolId);
         var startMonth = school?.AcademicYearStartMonth is >= 1 and <= 12 ? school.AcademicYearStartMonth : 4;
+        var configuredYear = string.IsNullOrWhiteSpace(academicYearOverride) ? school?.CurrentAcademicYear : academicYearOverride;
         DateOnly academicStart;
         string academicYear;
-        if (!string.IsNullOrWhiteSpace(school?.CurrentAcademicYear)
-            && int.TryParse(school.CurrentAcademicYear.Split('-', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(), out var startYear)
+        if (!string.IsNullOrWhiteSpace(configuredYear)
+            && int.TryParse(configuredYear.Split('-', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(), out var startYear)
             && startYear is >= 1900 and <= 9999)
         {
             // Use the school's configured academic year so generated charges match the AcademicYear
             // used by charge rules and bulk tuition generation (e.g. "2026-2027").
             academicStart = new DateOnly(startYear, startMonth, 1);
-            academicYear = school.CurrentAcademicYear;
+            academicYear = configuredYear;
         }
         else
         {
@@ -564,6 +567,39 @@ public class StudentService
         foreach (var rule in context.Rules.Where(r => r.ClassId == null || r.ClassId == student.ClassId))
         {
             var due = GetDueDate(context.AcademicStart, rule.MonthIndex);
+            charges.Add(NewCharge(student, context, rule.ChargeTypeId, rule.ChargeTypeName, rule.Remarks ?? rule.ChargeTypeName, Money.Round(rule.Amount), due));
+        }
+
+        return charges;
+    }
+
+    /// <summary>
+    /// A continuing student's charges for the context's whole academic year, by the same rules as a new student's
+    /// (<see cref="BuildInitialCharges"/>, without the admission fee): monthly tuition from the class's fee structure,
+    /// monthly transport from the area's fee, and the year's charge rules for the class or all classes. A month (or rule
+    /// due month) that <paramref name="covered"/> already holds a charge of the same type for is skipped, so charges
+    /// added by hand before are never duplicated. Not staged on the context: the caller adds and saves them.
+    /// </summary>
+    internal static List<StudentCharge> BuildYearCharges(Student student, ChargeGenerationContext context, IReadOnlySet<(string ChargeTypeId, int Year, int Month)> covered)
+    {
+        var charges = new List<StudentCharge>();
+        if (!IsActive(student.Status)) return charges;
+
+        bool IsFree(string chargeTypeId, DateOnly due) => !covered.Contains((chargeTypeId, due.Year, due.Month));
+
+        for (var index = 1; index <= 12; index++)
+        {
+            var due = GetDueDate(context.AcademicStart, index);
+            if (IsBeforeAdmissionMonth(student, due)) continue;
+
+            if (IsFree(TuitionChargeTypeId, due) && BuildTuitionCharge(student, context, due) is { } tuition) charges.Add(tuition);
+            if (IsFree(TransportChargeTypeId, due) && BuildTransportCharge(student, context, due) is { } transport) charges.Add(transport);
+        }
+
+        foreach (var rule in context.Rules.Where(r => r.ClassId == null || r.ClassId == student.ClassId))
+        {
+            var due = GetDueDate(context.AcademicStart, rule.MonthIndex);
+            if (!IsFree(rule.ChargeTypeId, due)) continue;
             charges.Add(NewCharge(student, context, rule.ChargeTypeId, rule.ChargeTypeName, rule.Remarks ?? rule.ChargeTypeName, Money.Round(rule.Amount), due));
         }
 

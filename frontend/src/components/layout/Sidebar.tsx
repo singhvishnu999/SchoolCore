@@ -22,6 +22,7 @@ const navItems: NavItem[] = [
   { to: '/collect-fee', label: 'Collect Fee', roles: ['SuperAdmin', 'Admin', 'Staff'] },
   { to: '/defaulters', label: 'Defaulters', roles: ['SuperAdmin', 'Admin', 'Staff'] },
   { to: '/concessions', label: 'Concessions', roles: ['SuperAdmin', 'Admin'] },
+  { to: '/reports', label: 'Reports', roles: ['SuperAdmin', 'Admin', 'Staff'] },
   // Same screen: SuperAdmin configures every school, an Admin only sees and edits their own.
   { to: '/schools', label: 'School Config', roles: ['SuperAdmin'] },
   { to: '/schools', label: 'My School', roles: ['Admin'] },
@@ -29,6 +30,7 @@ const navItems: NavItem[] = [
   { to: '/charge-rules', label: 'Charge Rules', roles: ['SuperAdmin', 'Admin'] },
   { to: '/audit-log', label: 'Audit Log', roles: ['SuperAdmin', 'Admin'] },
   { to: '/users', label: 'Users', roles: ['SuperAdmin', 'Admin'] },
+  { to: '/academic-year', label: 'Start New Year', roles: ['SuperAdmin', 'Admin'] },
 ]
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {

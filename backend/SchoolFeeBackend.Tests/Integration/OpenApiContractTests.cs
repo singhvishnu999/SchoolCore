@@ -78,6 +78,12 @@ public partial class OpenApiContractTests
             (admin, "/api/dashboards/executive", "/api/dashboards/executive"),
             (admin, "/api/dashboards/defaulters", "/api/dashboards/defaulters"),
             (admin, "/api/dashboards/concessions", "/api/dashboards/concessions"),
+            (admin, "/api/reports/daily-collection", "/api/reports/daily-collection"),
+            (admin, "/api/reports/collection-summary", "/api/reports/collection-summary"),
+            (admin, "/api/reports/class-dues", "/api/reports/class-dues"),
+            (admin, "/api/reports/defaulters", "/api/reports/defaulters"),
+            (admin, "/api/reports/defaulters?classId=cls-nur", "/api/reports/defaulters"),
+            (admin, "/api/reports/concessions", "/api/reports/concessions"),
         };
 
         foreach (var (client, url, path) in gets)

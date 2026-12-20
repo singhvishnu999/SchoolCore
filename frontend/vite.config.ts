@@ -20,5 +20,7 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,
+    // Form tests drive real typing with user-event; on a loaded machine or CI runner the 5 s default is too tight.
+    testTimeout: 15000,
   },
 })

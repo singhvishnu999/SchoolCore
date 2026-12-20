@@ -22,6 +22,60 @@ namespace SchoolFeeBackend.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolFeeBackend.Entities.AcademicYearRollover", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ChargeRulesCopied")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ChargesCreated")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("DetainedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FromYear")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("GraduatedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LeftCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("OldDuesCarriedForward")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<int>("PromotedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("RunAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RunBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SchoolId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ToYear")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchoolId", "ToYear")
+                        .IsUnique();
+
+                    b.ToTable("AcademicYearRollovers");
+                });
+
             modelBuilder.Entity("SchoolFeeBackend.Entities.AppUser", b =>
                 {
                     b.Property<string>("Id")
@@ -601,6 +655,15 @@ namespace SchoolFeeBackend.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("TransportFees");
+                });
+
+            modelBuilder.Entity("SchoolFeeBackend.Entities.AcademicYearRollover", b =>
+                {
+                    b.HasOne("SchoolFeeBackend.Entities.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SchoolFeeBackend.Entities.PaymentAllocation", b =>

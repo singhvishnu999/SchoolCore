@@ -38,7 +38,12 @@ public record StudentLedgerDto(IEnumerable<StudentChargeDto> Charges, IEnumerabl
 public record ExecutiveDashboardDto(decimal TotalDue, decimal TotalCollected, decimal TotalBalance, int StudentCount, IEnumerable<MonthlyCollectionDto> CollectionByMonth, IEnumerable<ClassCollectionDto> CollectionByClass);
 public record MonthlyCollectionDto(string Month, decimal Collected, decimal Due);
 public record ClassCollectionDto(string ClassName, decimal Collected, decimal Due);
-public record DefaulterDto(string StudentId, int AdmissionNo, string Name, string ClassName, string? ContactNo, decimal Balance);
+public record DefaulterDto(string StudentId, int AdmissionNo, string Name, string ClassName, string? ContactNo, decimal Balance, string SchoolId, string? FatherName);
+
+/// <summary>POST /api/students/{id}/reminders: records that a fee reminder was sent ("WhatsApp" or a printed "Letter").</summary>
+public record ReminderLogRequest([property: Required][property: RegularExpression("WhatsApp|Letter")] string Channel);
+/// <summary>The recorded reminder: the student's due-to-date balance as on <see cref="AsOf"/> (today, IST) and who sent it.</summary>
+public record ReminderLogDto(string StudentId, string Channel, decimal Balance, DateOnly AsOf, string SentBy, string SentAt);
 public record ConcessionDto(string Id, string StudentName, int AdmissionNo, string ClassName, DateOnly PaymentDate, decimal Amount, string ApprovedBy);
 
 public record ChargeRuleCreateRequest(string? SchoolId, [property: StringLength(100)] string? ClassId, [property: Required][property: StringLength(100)] string ClassName, [property: Required][property: StringLength(100)] string ChargeTypeId, [property: Required][property: StringLength(100)] string ChargeTypeName, [property: Range(1, 12)] int MonthIndex, [property: Range(0.01, double.MaxValue)] decimal Amount, bool Mandatory, string? Remarks, [property: Required][property: StringLength(20)] string AcademicYear);

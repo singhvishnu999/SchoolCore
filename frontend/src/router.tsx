@@ -18,6 +18,7 @@ const CollectFeePage = lazyPage(() => import('@/pages/CollectFeePage'), 'Collect
 const ReceiptPage = lazyPage(() => import('@/pages/ReceiptPage'), 'ReceiptPage')
 const DefaultersPage = lazyPage(() => import('@/pages/DefaultersPage'), 'DefaultersPage')
 const ConcessionsPage = lazyPage(() => import('@/pages/ConcessionsPage'), 'ConcessionsPage')
+const ReportsPage = lazyPage(() => import('@/pages/ReportsPage'), 'ReportsPage')
 const ChargeRulesPage = lazyPage(() => import('@/pages/ChargeRulesPage'), 'ChargeRulesPage')
 const TransportFeesPage = lazyPage(() => import('@/pages/TransportFeesPage'), 'TransportFeesPage')
 const FeeStructuresPage = lazyPage(() => import('@/pages/FeeStructuresPage'), 'FeeStructuresPage')
@@ -26,6 +27,7 @@ const ExtraChargesPage = lazyPage(() => import('@/pages/ExtraChargesPage'), 'Ext
 const SchoolsPage = lazyPage(() => import('@/pages/SchoolsPage'), 'SchoolsPage')
 const SchoolSetupWizardPage = lazyPage(() => import('@/pages/SchoolSetupWizardPage'), 'SchoolSetupWizardPage')
 const UsersPage = lazyPage(() => import('@/pages/UsersPage'), 'UsersPage')
+const StartNewYearPage = lazyPage(() => import('@/pages/StartNewYearPage'), 'StartNewYearPage')
 
 export const PAGE_LOADING_LABEL = 'Loading page…'
 
@@ -58,9 +60,13 @@ export const routes: RouteObject[] = [
           { path: '/receipts/:id', element: page(<ReceiptPage />) },
           { path: '/defaulters', element: page(<DefaultersPage />) },
           { path: '/concessions', element: page(<ConcessionsPage />) },
+          // Staff get the daily collection and defaulter list; the page shows each role only the reports it may run.
+          { path: '/reports', element: page(<RoleGuard roles={['SuperAdmin', 'Admin', 'Staff']}><ReportsPage /></RoleGuard>) },
           { path: '/charge-rules', element: page(<ChargeRulesPage />) },
           { path: '/audit-log', element: page(<AuditLogPage />) },
           { path: '/users', element: page(<UsersPage />) },
+          // Start new academic year: Admin for their own school, SuperAdmin for any school. Staff: no access.
+          { path: '/academic-year', element: page(<RoleGuard roles={['SuperAdmin', 'Admin']}><StartNewYearPage /></RoleGuard>) },
         ],
       },
     ],

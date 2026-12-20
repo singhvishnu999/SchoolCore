@@ -112,20 +112,47 @@ Repo public hai, isliye backup **encrypt** hoke save hota hai.
 2. GitHub → **Actions → Database backup → Run workflow** → ek baar haath se chala ke dekho ki green ho.
 3. Har Monday subah ~2 baje (IST) automatic backup banega, 90 din tak rakha jaayega (Actions → us run → Artifacts).
 
+Har backup ke baad wahi job backup ko ek throwaway PostgreSQL 17 mein **restore karke check** karta hai (har table ki
+row count aur latest migration live database se match honi chahiye). Match na ho to job **laal (fail)** ho jaata hai —
+GitHub email bhejega. Log mein sirf table ke naam aur counts dikhte hain, data/password kabhi nahi.
+
 ### Backup se restore kaise karein
 
-Apne computer par (PostgreSQL 17 tools aur gpg installed hon):
+Apne computer par chahiye: **PostgreSQL 17 client tools** (`psql`, `pg_restore`) aur **gpg** (Git for Windows ke
+Git Bash mein gpg pehle se hai). Windows par tools `C:\Program Files\PostgreSQL\17\bin` mein hon to script khud dhundh
+leta hai; kahin aur hon to `export PG_BIN="/c/path/to/bin"`.
 
-```bash
-# 1. GitHub Actions se .dump.gpg file download karo (zip mein aati hai, unzip karo)
-gpg --decrypt schoolcore-2026-12-07.dump.gpg > schoolcore.dump      # passphrase maangega
+1. GitHub → **Actions → Database backup** → jis din ka backup chahiye us run par jao → **Artifacts** se
+   `schoolcore-YYYY-MM-DD.dump.gpg` download karo (zip aata hai, unzip karo).
+2. **Naya khaali database banao** (sabse safe): Neon → apna project → **Branches → New branch** (ya Databases → New
+   database). Uska connection string copy karo. Live database par seedha restore mat karo jab tak pakka na ho.
+3. Repo folder mein Git Bash kholo aur pehle **dry run** karo — passphrase maangega (type karte waqt dikhega nahi),
+   backup kholke check karega aur batayega ki target khaali hai ya nahi. Kuch badlega nahi:
 
-# 2. Database mein wapas daalo (ye maujooda data ko backup wale data se badal dega!)
-pg_restore --clean --if-exists --no-owner --no-privileges \
-  -d "postgresql://...neon connection string..." schoolcore.dump
-```
+   ```bash
+   bash scripts/restore-backup.sh --dry-run schoolcore-2026-12-07.dump.gpg "postgresql://...naye database ka URL..."
+   ```
 
-Restore se pehle Neon mein ek naya branch/database bana ke wahan try karna safe hai.
+4. Sab theek ho to **restore** karo (ek hi transaction mein — fail hua to database jaisa tha waisa rahega):
+
+   ```bash
+   bash scripts/restore-backup.sh schoolcore-2026-12-07.dump.gpg "postgresql://...naye database ka URL..."
+   ```
+
+   Aakhir mein har table ki row count aur latest migration dikhegi. Inhe app ke data se mila lo (students, payments).
+5. App ko naye database par chalana ho to Render → **Environment** mein `ConnectionStrings__DefaultConnection` ko naye URL se badlo → Save
+   (app restart hoga).
+
+Kaam ki baatein:
+
+- Passphrase har baar type nahi karna to `export BACKUP_PASSPHRASE='...'` kar do (terminal band karte hi chala jaata
+  hai). Script passphrase ya database URL kabhi print nahi karta; decrypt ki hui file temp folder mein banti hai aur
+  khatam hote hi delete ho jaati hai.
+- Target database mein pehle se tables hon to script **mana kar dega** (exit code 3). Jaan-boojh ke purane database
+  ke upar likhna ho tabhi `--force` lagao — backup wali tables drop karke dobara banengi.
+- Kisi database ki sirf counts dekhni hon: `bash scripts/restore-backup.sh --summary "postgresql://..."`.
+- Exit codes: 0 = theek, 1 = error (galat passphrase, connection, restore fail), 3 = target khaali nahi, 4 =
+  verification fail.
 
 ---
 

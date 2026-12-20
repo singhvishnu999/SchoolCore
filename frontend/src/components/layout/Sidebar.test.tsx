@@ -63,7 +63,7 @@ describe('Sidebar navigation', () => {
   it('hides admin-only screens from Staff', () => {
     authState.current = makeAuth(makeUser('Staff'))
     renderSidebar()
-    expect(links()).toEqual(['Dashboard', 'Students', 'Collect Fee', 'Defaulters'])
+    expect(links()).toEqual(['Dashboard', 'Students', 'Collect Fee', 'Defaulters', 'Reports'])
   })
 
 

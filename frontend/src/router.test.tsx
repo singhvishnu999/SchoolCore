@@ -74,6 +74,7 @@ const adminOnlyRoutes = [
   '/concessions',
   '/extra-charges',
   '/schools',
+  '/academic-year',
 ]
 
 describe('route access control', () => {

@@ -2,6 +2,54 @@
 // Regenerate with `npm run generate:api` (see frontend/README.md).
 
 export interface paths {
+    "/api/academic-year/rollover/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PreviewAcademicYearRollover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/academic-year/rollover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["RunAcademicYearRollover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/academic-year/rollovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListAcademicYearRollovers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit-log": {
         parameters: {
             query?: never;
@@ -338,6 +386,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/daily-collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetDailyCollectionReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/collection-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetCollectionSummaryReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/class-dues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetClassDuesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/defaulters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetDefaulterReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/concessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetConcessionReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/schools": {
         parameters: {
             query?: never;
@@ -444,6 +572,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["GenerateBulkMonthlyTuition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/students/{id}/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["RecordStudentReminder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -698,6 +842,29 @@ export interface components {
             /** Format: double */
             due: number;
         };
+        ClassDuesReportDto: {
+            school: components["schemas"]["ReportSchoolDto"];
+            /** Format: date */
+            asOf: string;
+            /** Format: date-time */
+            generatedAt: string;
+            classes: components["schemas"]["ClassDuesRowDto"][];
+            totals: components["schemas"]["ClassDuesRowDto"];
+        };
+        ClassDuesRowDto: {
+            classId: string;
+            className: string;
+            /** Format: int32 */
+            studentCount: number;
+            /** Format: int32 */
+            studentsWithDues: number;
+            /** Format: double */
+            chargedToDate: number;
+            /** Format: double */
+            collected: number;
+            /** Format: double */
+            outstanding: number;
+        };
         ClassRoom: {
             id: string;
             schoolId: string;
@@ -716,6 +883,38 @@ export interface components {
             /** Format: int32 */
             sortOrder: number;
         };
+        CollectionSummaryReportDto: {
+            school: components["schemas"]["ReportSchoolDto"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            academicYear: string | null;
+            /** Format: date-time */
+            generatedAt: string;
+            months: components["schemas"]["CollectionSummaryRowDto"][];
+            totals: components["schemas"]["CollectionSummaryRowDto"];
+            byChargeType: components["schemas"]["ReportTotalDto"][];
+        };
+        CollectionSummaryRowDto: {
+            month: string;
+            /** Format: int32 */
+            receiptCount: number;
+            /** Format: double */
+            tuition: number;
+            /** Format: double */
+            transport: number;
+            /** Format: double */
+            admission: number;
+            /** Format: double */
+            other: number;
+            /** Format: double */
+            settled: number;
+            /** Format: double */
+            concession: number;
+            /** Format: double */
+            collected: number;
+        };
         ConcessionDto: {
             id: string;
             studentName: string;
@@ -728,6 +927,87 @@ export interface components {
             amount: number;
             approvedBy: string;
         };
+        ConcessionReportDto: {
+            school: components["schemas"]["ReportSchoolDto"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** Format: date-time */
+            generatedAt: string;
+            concessions: components["schemas"]["ConcessionReportRowDto"][];
+            /** Format: double */
+            totalConcession: number;
+            byApprover: components["schemas"]["ReportTotalDto"][];
+        };
+        ConcessionReportRowDto: {
+            paymentId: string;
+            receiptNo: string;
+            /** Format: date */
+            paymentDate: string;
+            studentId: string;
+            studentName: string;
+            /** Format: int32 */
+            admissionNo: number;
+            className: string;
+            /** Format: double */
+            amountReceived: number;
+            /** Format: double */
+            concession: number;
+            approvedBy: string;
+            remarks: string | null;
+        };
+        DailyCollectionDayDto: {
+            /** Format: date */
+            date: string;
+            /** Format: int32 */
+            receiptCount: number;
+            /** Format: double */
+            amount: number;
+        };
+        DailyCollectionReceiptDto: {
+            paymentId: string;
+            receiptNo: string;
+            /** Format: date */
+            paymentDate: string;
+            /** Format: date-time */
+            collectedAt: string | null;
+            studentId: string;
+            studentName: string;
+            /** Format: int32 */
+            admissionNo: number;
+            className: string;
+            /** Format: double */
+            amountReceived: number;
+            /** Format: double */
+            concessionGiven: number;
+            mode: string;
+            receivedBy: string;
+            status: string;
+        };
+        DailyCollectionReportDto: {
+            school: components["schemas"]["ReportSchoolDto"];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** Format: date-time */
+            generatedAt: string;
+            receipts: components["schemas"]["DailyCollectionReceiptDto"][];
+            /** Format: int32 */
+            receiptCount: number;
+            /** Format: double */
+            totalCollected: number;
+            /** Format: double */
+            totalConcession: number;
+            /** Format: int32 */
+            voidedCount: number;
+            /** Format: double */
+            voidedAmount: number;
+            byMode: components["schemas"]["ReportTotalDto"][];
+            byCollector: components["schemas"]["ReportTotalDto"][];
+            byDay: components["schemas"]["DailyCollectionDayDto"][];
+        };
         DefaulterDto: {
             studentId: string;
             /** Format: int32 */
@@ -737,6 +1017,38 @@ export interface components {
             contactNo: string | null;
             /** Format: double */
             balance: number;
+            schoolId: string;
+            fatherName: string | null;
+        };
+        DefaulterReportDto: {
+            school: components["schemas"]["ReportSchoolDto"];
+            /** Format: date */
+            asOf: string;
+            classId: string | null;
+            className: string | null;
+            /** Format: date-time */
+            generatedAt: string;
+            students: components["schemas"]["DefaulterReportRowDto"][];
+            /** Format: double */
+            totalOutstanding: number;
+        };
+        DefaulterReportRowDto: {
+            studentId: string;
+            /** Format: int32 */
+            admissionNo: number;
+            name: string;
+            fatherName: string | null;
+            classId: string;
+            className: string;
+            contactNo: string | null;
+            /** Format: double */
+            chargedToDate: number;
+            /** Format: double */
+            collected: number;
+            /** Format: double */
+            outstanding: number;
+            /** Format: date */
+            oldestDueDate: string | null;
         };
         ErrorResponse: {
             error: string;
@@ -906,8 +1218,118 @@ export interface components {
             phone: string | null;
             email: string | null;
         };
+        ReminderLogDto: {
+            studentId: string;
+            channel: string;
+            /** Format: double */
+            balance: number;
+            /** Format: date */
+            asOf: string;
+            sentBy: string;
+            sentAt: string;
+        };
+        ReminderLogRequest: {
+            channel: string;
+        };
+        ReportSchoolDto: {
+            id: string;
+            name: string;
+            address: string | null;
+            currentAcademicYear: string;
+        };
+        ReportTotalDto: {
+            label: string;
+            /** Format: int32 */
+            receiptCount: number;
+            /** Format: double */
+            amount: number;
+        };
         ResetPasswordRequest: {
             newPassword: string;
+        };
+        RolloverClassDto: {
+            classId: string;
+            className: string;
+            /** Format: int32 */
+            sortOrder: number;
+            /** Format: int32 */
+            studentCount: number;
+            nextClassId: string | null;
+            nextClassName: string | null;
+            hasFeeStructure: boolean;
+            /** Format: double */
+            monthlyTuitionFee: number | null;
+        };
+        RolloverClassMappingRequest: {
+            fromClassId: string;
+            toClassId?: string | null;
+        };
+        RolloverExecuteRequest: {
+            schoolId?: string | null;
+            expectedCurrentAcademicYear: string;
+            targetAcademicYear: string;
+            classMappings: components["schemas"]["RolloverClassMappingRequest"][];
+            studentOverrides?: components["schemas"]["RolloverStudentOverrideRequest"][] | null;
+            copyChargeRules: boolean;
+        };
+        RolloverPreviewDto: {
+            schoolId: string;
+            schoolName: string;
+            currentAcademicYear: string;
+            targetAcademicYear: string;
+            /** Format: int32 */
+            academicYearStartMonth: number;
+            /** Format: date */
+            newYearStartDate: string;
+            classes: components["schemas"]["RolloverClassDto"][];
+            students: components["schemas"]["RolloverStudentDto"][];
+            /** Format: double */
+            totalOutstanding: number;
+            /** Format: int32 */
+            currentYearChargeRules: number;
+            /** Format: int32 */
+            targetYearChargeRules: number;
+            warnings: string[];
+        };
+        RolloverStudentDto: {
+            studentId: string;
+            /** Format: int32 */
+            admissionNo: number;
+            name: string;
+            fatherName: string | null;
+            classId: string;
+            className: string;
+            transportArea: string | null;
+            /** Format: double */
+            outstandingBalance: number;
+            defaultAction: string;
+        };
+        RolloverStudentOverrideRequest: {
+            studentId: string;
+            action: string;
+        };
+        RolloverSummaryDto: {
+            id: string;
+            schoolId: string;
+            fromYear: string;
+            toYear: string;
+            /** Format: date-time */
+            runAt: string;
+            runBy: string;
+            /** Format: int32 */
+            promotedCount: number;
+            /** Format: int32 */
+            detainedCount: number;
+            /** Format: int32 */
+            graduatedCount: number;
+            /** Format: int32 */
+            leftCount: number;
+            /** Format: int32 */
+            chargesCreated: number;
+            /** Format: int32 */
+            chargeRulesCopied: number;
+            /** Format: double */
+            oldDuesCarriedForward: number;
         };
         SchoolCreateRequest: {
             name: string;
@@ -1146,6 +1568,191 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    PreviewAcademicYearRollover: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloverPreviewDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    RunAcademicYearRollover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RolloverExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloverSummaryDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
+                };
+            };
+        };
+    };
+    ListAcademicYearRollovers: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloverSummaryDto"][];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     ListAuditLog: {
         parameters: {
             query?: {
@@ -2411,6 +3018,306 @@ export interface operations {
             };
         };
     };
+    GetDailyCollectionReport: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyCollectionReportDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetCollectionSummaryReport: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+                from?: string;
+                to?: string;
+                academicYear?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionSummaryReportDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetClassDuesReport: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+                asOf?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassDuesReportDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetDefaulterReport: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+                asOf?: string;
+                classId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefaulterReportDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetConcessionReport: {
+        parameters: {
+            query?: {
+                schoolId?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConcessionReportDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     ListSchools: {
         parameters: {
             query?: never;
@@ -2955,6 +3862,59 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    RecordStudentReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderLogRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderLogDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

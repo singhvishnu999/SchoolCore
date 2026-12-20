@@ -335,7 +335,8 @@ describe('CollectFeePage', () => {
       await user.type(searchBox(), 'Bela{Enter}')
 
       expect(await screen.findByText('Bela Sharma')).toBeInTheDocument()
-      expect(input('remarks')).toHaveValue('')
+      // "Bela Sharma" can show in the results list before Enter's deferred pick lands, so wait for the selection itself.
+      await waitFor(() => expect(input('remarks')).toHaveValue(''))
       await waitFor(() => expect(input('amountReceived')).toHaveValue(1100))
     })
   })

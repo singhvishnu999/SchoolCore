@@ -52,6 +52,7 @@ public class SchoolFeeContext : DbContext
     public DbSet<StudentDuplicateLog> StudentDuplicateLogs => Set<StudentDuplicateLog>();
     public DbSet<RevokedToken> RevokedTokens => Set<RevokedToken>();
     public DbSet<ReceiptCounter> ReceiptCounters => Set<ReceiptCounter>();
+    public DbSet<AcademicYearRollover> AcademicYearRollovers => Set<AcademicYearRollover>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -171,6 +172,16 @@ public class SchoolFeeContext : DbContext
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Payment>().HasIndex(x => new { x.SchoolId, x.ReceiptNo }).IsUnique();
 
+        // History of "start new academic year" runs: at most one run into each year per school.
+        builder.Entity<AcademicYearRollover>().HasKey(x => x.Id);
+        builder.Entity<AcademicYearRollover>().Property(x => x.OldDuesCarriedForward).HasPrecision(12, 2);
+        builder.Entity<AcademicYearRollover>().HasIndex(x => new { x.SchoolId, x.ToYear }).IsUnique();
+        builder.Entity<AcademicYearRollover>()
+            .HasOne<School>()
+            .WithMany()
+            .HasForeignKey(x => x.SchoolId)
+            .OnDelete(DeleteBehavior.Cascade);
+
         ConfigureTenantFilters(builder);
     }
 
@@ -199,6 +210,7 @@ public class SchoolFeeContext : DbContext
         builder.Entity<AuditLogEntry>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
         builder.Entity<StudentDuplicateLog>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
         builder.Entity<ReceiptCounter>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<AcademicYearRollover>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
         // SuperAdmin accounts (no school) are visible to SuperAdmins only.
         builder.Entity<AppUser>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
     }

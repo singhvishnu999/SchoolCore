@@ -12,9 +12,11 @@ const titleByPath: Record<string, string> = {
   '/collect-fee': 'Collect Fee',
   '/defaulters': 'Defaulter Dashboard',
   '/concessions': 'Concession Report',
+  '/reports': 'Reports',
   '/charge-rules': 'Charge Rules',
   '/audit-log': 'Audit Log',
   '/users': 'User Management',
+  '/academic-year': 'Start New Academic Year',
   '/schools': 'Schools',
 }
 
