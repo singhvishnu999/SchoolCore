@@ -106,7 +106,7 @@ public class UserManagementTests
     {
         var superAdminId = await UserIdAsync(ApiFactory.SuperAdminUser);
 
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.CreateTrustedScope();
         var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
         var service = scope.ServiceProvider.GetRequiredService<UserService>();
         await using var transaction = await db.Database.BeginTransactionAsync();

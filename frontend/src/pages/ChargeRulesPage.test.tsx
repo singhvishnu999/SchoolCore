@@ -5,6 +5,7 @@ import { chargeRulesApi, chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
 import { ChargeRulesPage } from './ChargeRulesPage'
+import { aChargeRule, aSchool } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -17,7 +18,7 @@ const chargeTypes = [
 ]
 
 const rules = [
-  { id: 'rule-1', schoolId: 'school-1', classId: null, className: 'All', chargeTypeId: 'type-exam', chargeTypeName: 'Exam Fee', monthIndex: 6, amount: 500, mandatory: true, academicYear: '2026-27' },
+  aChargeRule({ id: 'rule-1', schoolId: 'school-1', classId: null, className: 'All', chargeTypeId: 'type-exam', chargeTypeName: 'Exam Fee', monthIndex: 6, amount: 500, mandatory: true, academicYear: '2026-27' }),
 ]
 
 function renderPage(role: Role) {
@@ -119,9 +120,9 @@ describe('ChargeRulesPage rule form', () => {
   beforeEach(() => {
     vi.mocked(chargeTypesApi.list).mockResolvedValue(chargeTypes)
     vi.mocked(chargeRulesApi.list).mockResolvedValue([])
-    vi.mocked(chargeRulesApi.create).mockResolvedValue({})
+    vi.mocked(chargeRulesApi.create).mockResolvedValue(aChargeRule())
     vi.mocked(studentsApi.classes).mockResolvedValue([{ id: 'c1', schoolId: 'school-2', name: 'Class 1', sortOrder: 1 }])
-    vi.mocked(schoolsApi.list).mockResolvedValue([{ id: 'school-2', name: 'Hill Top School', currentAcademicYear: '2027-28' }])
+    vi.mocked(schoolsApi.list).mockResolvedValue([aSchool({ id: 'school-2', name: 'Hill Top School', currentAcademicYear: '2027-28' })])
   })
 
   const selectFor = (placeholderOption: string) => screen.getByRole('option', { name: placeholderOption }).closest('select') as HTMLSelectElement

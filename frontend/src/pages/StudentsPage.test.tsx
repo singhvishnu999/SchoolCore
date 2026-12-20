@@ -5,6 +5,7 @@ import { feeStructuresApi, schoolsApi, studentsApi, transportFeesApi } from '@/a
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
 import { STUDENTS_PAGE_SIZE, StudentsPage } from './StudentsPage'
+import { aSchool } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -37,8 +38,8 @@ describe('StudentsPage server paging', () => {
       { id: 'c2', schoolId: 'school-2', name: 'Class 2', sortOrder: 2 },
     ])
     vi.mocked(schoolsApi.list).mockResolvedValue([
-      { id: 'school-1', name: 'Green Valley Academy' },
-      { id: 'school-2', name: 'Rohtas Public School' },
+      aSchool({ id: 'school-1', name: 'Green Valley Academy' }),
+      aSchool({ id: 'school-2', name: 'Rohtas Public School' }),
     ])
     vi.mocked(transportFeesApi.list).mockResolvedValue([])
     vi.mocked(feeStructuresApi.list).mockResolvedValue([])

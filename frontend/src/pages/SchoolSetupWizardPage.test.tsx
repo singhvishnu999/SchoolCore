@@ -6,6 +6,7 @@ import { feeStructuresApi, schoolsApi, studentsApi, transportFeesApi, usersApi }
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { ClassRoom, FeeStructure, Role } from '@/types'
 import { SchoolSetupWizardPage } from './SchoolSetupWizardPage'
+import { aFeeStructure, aSchool, aTransportFee, aUser } from '@/test/fixtures'
 
 vi.mock('@/api')
 // Multi-step flows with many typed keystrokes: allow for a busy machine (the full suite runs files in parallel).
@@ -14,10 +15,10 @@ vi.setConfig({ testTimeout: 30_000 })
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
-const existingSchool = { id: 'school-9', name: 'Other School', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA' }
-const school = { id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA2', directorName: 'Dr. Kept' }
+const existingSchool = aSchool({ id: 'school-9', name: 'Other School', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA' })
+const school = aSchool({ id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA2', directorName: 'Dr. Kept' })
 const cls = (id: string, name: string, sortOrder: number): ClassRoom => ({ id, schoolId: 'school-1', name, sortOrder })
-const fee = (id: string, classId: string, amount: number): FeeStructure => ({ id, schoolId: 'school-1', classId, className: classId, monthlyTuitionFee: amount })
+const fee = (id: string, classId: string, amount: number): FeeStructure => aFeeStructure({ id, schoolId: 'school-1', classId, className: classId, monthlyTuitionFee: amount })
 
 let classes: ClassRoom[]
 let fees: FeeStructure[]
@@ -234,8 +235,8 @@ describe('SchoolSetupWizardPage', () => {
   it('copies one tuition amount to every class, then creates or updates each fee structure', async () => {
     classes = [cls('c1', 'Nursery', 1), cls('c2', 'LKG', 2), cls('c3', 'UKG', 3)]
     fees = [fee('f1', 'c1', 500)]
-    vi.mocked(feeStructuresApi.create).mockImplementation(async (input) => ({ id: `f-${input.classId}`, schoolId: 'school-1', ...input }))
-    vi.mocked(feeStructuresApi.update).mockImplementation(async (id, input) => ({ id, schoolId: 'school-1', ...input }))
+    vi.mocked(feeStructuresApi.create).mockImplementation(async (input) => aFeeStructure({ id: `f-${input.classId}`, ...input, schoolId: 'school-1' }))
+    vi.mocked(feeStructuresApi.update).mockImplementation(async (id, input) => aFeeStructure({ id, schoolId: 'school-1', ...input }))
     renderWizard('/schools/school-1/setup?step=fees')
     const user = userEvent.setup()
 
@@ -281,7 +282,7 @@ describe('SchoolSetupWizardPage', () => {
   })
 
   it('saves transport areas', async () => {
-    vi.mocked(transportFeesApi.create).mockResolvedValue({ id: 't1', schoolId: 'school-1', area: 'North', monthlyFee: 300 })
+    vi.mocked(transportFeesApi.create).mockResolvedValue(aTransportFee({ id: 't1', schoolId: 'school-1', area: 'North', monthlyFee: 300 }))
     renderWizard('/schools/school-1/setup?step=transport')
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText('Area 1'), 'North')
@@ -294,7 +295,7 @@ describe('SchoolSetupWizardPage', () => {
   it('creates the first Admin for this school, with password rules and server errors on the fields', async () => {
     vi.mocked(usersApi.create)
       .mockRejectedValueOnce({ problem: { title: 'Bad' }, validation: { Username: ['A user with that username already exists.'] } })
-      .mockResolvedValueOnce({ id: 'u1' })
+      .mockResolvedValueOnce(aUser({ id: 'u1' }))
     renderWizard('/schools/school-1/setup?step=admin')
     const user = userEvent.setup()
 
@@ -321,7 +322,7 @@ describe('SchoolSetupWizardPage', () => {
   })
 
   it('does not offer a second Admin form when the school already has one', async () => {
-    vi.mocked(usersApi.list).mockResolvedValue([{ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true }])
+    vi.mocked(usersApi.list).mockResolvedValue([aUser({ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true })])
     renderWizard('/schools/school-1/setup?step=admin')
     expect(await screen.findByText('gva.admin')).toBeInTheDocument()
     expect(screen.queryByLabelText('Admin username')).not.toBeInTheDocument()
@@ -341,7 +342,7 @@ describe('SchoolSetupWizardPage', () => {
   it('summarises what was created and what was skipped, with links onward', async () => {
     classes = [cls('c1', 'Nursery', 1), cls('c2', 'LKG', 2)]
     fees = [fee('f1', 'c1', 500)]
-    vi.mocked(usersApi.list).mockResolvedValue([{ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true }])
+    vi.mocked(usersApi.list).mockResolvedValue([aUser({ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true })])
     renderWizard('/schools/school-1/setup?step=summary')
 
     const summary = await screen.findByRole('list', { name: 'Setup summary' })

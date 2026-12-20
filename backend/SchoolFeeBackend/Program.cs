@@ -25,7 +25,8 @@ builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Query", LogLevel.None);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+// The OpenAPI document is the frontend's API contract (frontend/openapi.json -> src/api/schema.d.ts): see OpenApiSetup.
+builder.Services.AddSwaggerGen(OpenApiSetup.Configure);
 
 // Browser origins allowed to call the API with the auth cookie. Development defaults to the Vite dev server
 // (appsettings.Development.json); production must configure Cors:AllowedOrigins (e.g. Cors__AllowedOrigins__0).
@@ -83,6 +84,10 @@ if (string.IsNullOrWhiteSpace(connectionString))
 // Accept provider URLs (postgresql://user:pass@host/db?sslmode=require) as well as Npgsql key=value strings.
 connectionString = DatabaseUrl.ToNpgsqlConnectionString(connectionString);
 
+// The request's tenant (from the authenticated user) drives SchoolFeeContext's global school filters and audit trail.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<HttpTenantContext>();
+builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<HttpTenantContext>());
 builder.Services.AddDbContext<SchoolFeeContext>(options =>
     options.UseNpgsql(connectionString)
         .EnableSensitiveDataLogging(false)
@@ -151,6 +156,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 
             var db = context.HttpContext.RequestServices.GetRequiredService<SchoolFeeContext>();
             var account = await db.AppUsers
+                // Runs while the token is being validated, before the request has a user, so the tenant filter would
+                // hide every account; this looks up exactly the token's own account by id.
+                .IgnoreQueryFilters()
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
                 .Select(u => new { u.Active, u.Role, u.SchoolId, u.SecurityStamp, Revoked = db.RevokedTokens.Any(r => r.Jti == jti) })
@@ -322,6 +330,9 @@ app.UseAuthorization();
 // Enable antiforgery middleware required by endpoints that bind form data (IFormFile).
 app.UseAntiforgery();
 
+// Build-time OpenAPI generation (frontend: npm run generate:api) starts this app only to read endpoint metadata and has no
+// database: skip migrations and seeding then.
+if (!OpenApiSetup.IsGeneratingDocument)
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
@@ -345,7 +356,10 @@ using (var scope = app.Services.CreateScope())
     SeedData.EnsureBuiltInChargeTypes(db, scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
 }
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName }));
+app.MapGet("/api/health", () => Results.Ok(new SchoolFeeBackend.Dtos.HealthResponse("ok", app.Environment.EnvironmentName)))
+    .WithName("GetHealth")
+    .WithTags("Health")
+    .Produces<SchoolFeeBackend.Dtos.HealthResponse>();
 app.MapAuthEndpoints();
 app.MapStudentEndpoints();
 app.MapStudentChargeEndpoints();

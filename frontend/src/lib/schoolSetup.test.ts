@@ -9,9 +9,10 @@ import {
   setupStatusFor,
 } from './schoolSetup'
 import type { AppUser, ClassRoom } from '@/types'
+import { aFeeStructure, aUser } from '@/test/fixtures'
 
 const cls = (id: string, schoolId = 's1'): ClassRoom => ({ id, schoolId, name: id, sortOrder: 1 })
-const admin = (overrides: Partial<AppUser> = {}): AppUser => ({ id: 'u1', username: 'a', role: 'Admin', schoolId: 's1', active: true, ...overrides })
+const admin = (overrides: Partial<AppUser> = {}): AppUser => aUser({ id: 'u1', username: 'a', role: 'Admin', schoolId: 's1', active: true, ...overrides })
 
 describe('schoolSetup helpers', () => {
   it('has the Nursery-to-12 preset', () => {
@@ -55,7 +56,7 @@ describe('schoolSetup helpers', () => {
 
     const partial = setupStatusFor('s1', {
       classes: [cls('c1'), cls('c2')],
-      feeStructures: [{ id: 'f1', schoolId: 's1', classId: 'c1', className: 'c1', monthlyTuitionFee: 500 }],
+      feeStructures: [aFeeStructure({ id: 'f1', schoolId: 's1', classId: 'c1', className: 'c1', monthlyTuitionFee: 500 })],
       users: [admin({ active: false }), admin({ id: 'u2', role: 'Staff' })],
     })
     expect(partial).toMatchObject({ classes: true, fees: false, admin: false, complete: false })
@@ -64,7 +65,7 @@ describe('schoolSetup helpers', () => {
 
     const done = setupStatusFor('s1', {
       classes: [cls('c1')],
-      feeStructures: [{ id: 'f1', schoolId: 's1', classId: 'c1', className: 'c1', monthlyTuitionFee: 500 }],
+      feeStructures: [aFeeStructure({ id: 'f1', schoolId: 's1', classId: 'c1', className: 'c1', monthlyTuitionFee: 500 })],
       users: [admin()],
     })
     expect(done).toMatchObject({ complete: true, transport: false })

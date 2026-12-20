@@ -13,7 +13,7 @@ import { cx, formatCurrency, todayIST } from '@/lib/utils'
 import { isNotFoundError } from '@/lib/errors'
 import { LoadingBlock } from '@/components/common/States'
 import ValidationSummary from '@/components/common/ValidationSummary'
-import type { Payment, Student } from '@/types'
+import type { Payment, Student, StudentCharge } from '@/types'
 
 const schema = z.object({
   studentId: z.string().min(1, 'Select a student'),
@@ -118,10 +118,10 @@ export function CollectFeePage() {
       return totals
     }, {} as Record<string, number>) ?? {}
 
-  type OutstandingCharge = { id: string; chargeTypeName: string; amount: number; dueDate?: string; description?: string; status: string; remaining: number }
+  type OutstandingCharge = StudentCharge & { remaining: number }
   const outstandingCharges: OutstandingCharge[] = selectedLedger?.charges
-    .filter((charge: OutstandingCharge) => charge.status === 'Active')
-    .map((charge: OutstandingCharge) => {
+    .filter((charge) => charge.status === 'Active')
+    .map((charge) => {
       const amountPaid = allocationByChargeId[charge.id] ?? 0
       const remaining = Math.max(0, charge.amount - amountPaid)
       return { ...charge, remaining }

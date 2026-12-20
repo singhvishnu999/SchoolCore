@@ -151,7 +151,8 @@ function SchoolsContent() {
     setEmail(school.email ?? '')
     setAcademicYearStartMonth(school.academicYearStartMonth)
     setCurrentAcademicYear(school.currentAcademicYear)
-    setStatus(school.status)
+    // Free text for the API; this form only offers Active / Suspended.
+    setStatus(school.status === 'Suspended' ? 'Suspended' : 'Active')
     setReceiptPrefix(school.receiptPrefix ?? '')
   }
 

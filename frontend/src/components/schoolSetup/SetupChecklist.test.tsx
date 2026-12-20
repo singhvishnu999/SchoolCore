@@ -4,6 +4,7 @@ import { feeStructuresApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
 import { SetupChecklist } from './SetupChecklist'
+import { aFeeStructure } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -33,7 +34,7 @@ describe('SetupChecklist', () => {
       { id: 'c1', schoolId: 'school-1', name: 'Nursery', sortOrder: 1 },
       { id: 'c2', schoolId: 'school-1', name: 'LKG', sortOrder: 2 },
     ])
-    vi.mocked(feeStructuresApi.list).mockResolvedValue([{ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Nursery', monthlyTuitionFee: 500 }])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([aFeeStructure({ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Nursery', monthlyTuitionFee: 500 })])
     renderAs('Admin')
     expect(await screen.findByText('Set the monthly tuition (1 class has none)')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'My School' })).not.toBeInTheDocument()
@@ -41,7 +42,7 @@ describe('SetupChecklist', () => {
 
   it('is hidden once classes and fees are set', async () => {
     vi.mocked(studentsApi.classes).mockResolvedValue([{ id: 'c1', schoolId: 'school-1', name: 'Nursery', sortOrder: 1 }])
-    vi.mocked(feeStructuresApi.list).mockResolvedValue([{ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Nursery', monthlyTuitionFee: 500 }])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([aFeeStructure({ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Nursery', monthlyTuitionFee: 500 })])
     renderAs('Admin')
     await vi.waitFor(() => expect(feeStructuresApi.list).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 0))

@@ -132,17 +132,7 @@ public class PaymentService
         }
 
         _db.Payments.Add(payment);
-        _db.AuditLogEntries.Add(new AuditLogEntry
-        {
-            SchoolId = payment.SchoolId,
-            TableName = "payments",
-            RecordId = payment.Id,
-            Field = "amount_received",
-            NewValue = payment.AmountReceived.ToString(),
-            ChangedBy = payment.ReceivedBy,
-            ChangedAt = DateTime.UtcNow.ToString("o"),
-            Reason = "Fee collection entry",
-        });
+        // Audited automatically ("amount_received", "Fee collection entry"), in this transaction under the ledger lock.
 
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -250,6 +240,8 @@ public class PaymentService
 
         var previousStatus = payment.Status;
         payment.Status = "Voided";
+        // Written by hand because it carries the void reason the user gave; the automatic entry is skipped.
+        _db.Audit.Skip(payment);
         _db.AuditLogEntries.Add(new AuditLogEntry
         {
             SchoolId = payment.SchoolId,

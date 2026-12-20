@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import { ImportStudentsPage } from './ImportStudentsPage'
+import { anImportResult } from '@/test/fixtures'
 
 vi.mock('@/api')
 // The client-side preview is irrelevant to most tests: parsing fails fast unless a test sets the sheet's rows.
@@ -39,8 +40,8 @@ describe('ImportStudentsPage two-step import', () => {
 
   it('runs a dry run first and only enables Confirm when no row fails', async () => {
     vi.mocked(studentsApi.import)
-      .mockResolvedValueOnce({ importedCount: 12, failedCount: 0, errors: [], dryRun: true })
-      .mockResolvedValueOnce({ importedCount: 12, failedCount: 0, errors: [] })
+      .mockResolvedValueOnce(anImportResult({ importedCount: 12, failedCount: 0, errors: [], dryRun: true }))
+      .mockResolvedValueOnce(anImportResult({ importedCount: 12, failedCount: 0, errors: [] }))
     const user = await setup()
 
     const confirm = screen.getByRole('button', { name: 'Confirm import' })
@@ -75,7 +76,7 @@ describe('ImportStudentsPage two-step import', () => {
   })
 
   it('keeps Confirm disabled when the file has no students (e.g. missing headers)', async () => {
-    vi.mocked(studentsApi.import).mockResolvedValueOnce({ importedCount: 0, failedCount: 0, errors: ['No worksheet with required student headers was found.'], dryRun: true })
+    vi.mocked(studentsApi.import).mockResolvedValueOnce(anImportResult({ importedCount: 0, failedCount: 0, errors: ['No worksheet with required student headers was found.'], dryRun: true }))
     const user = await setup()
 
     await user.click(screen.getByRole('button', { name: 'Check file' }))
@@ -85,8 +86,8 @@ describe('ImportStudentsPage two-step import', () => {
 
   it('says nothing was imported (never "successfully") when the real import saves nothing', async () => {
     vi.mocked(studentsApi.import)
-      .mockResolvedValueOnce({ importedCount: 5, failedCount: 0, errors: [], dryRun: true })
-      .mockResolvedValueOnce({ importedCount: 0, failedCount: 1, errors: ['Row 4: Admission No 12 already exists.'] })
+      .mockResolvedValueOnce(anImportResult({ importedCount: 5, failedCount: 0, errors: [], dryRun: true }))
+      .mockResolvedValueOnce(anImportResult({ importedCount: 0, failedCount: 1, errors: ['Row 4: Admission No 12 already exists.'] }))
     const user = await setup()
 
     await user.click(screen.getByRole('button', { name: 'Check file' }))
@@ -107,7 +108,7 @@ describe('ImportStudentsPage two-step import', () => {
   })
 
   it('discards the dry-run result when a different file is chosen', async () => {
-    vi.mocked(studentsApi.import).mockResolvedValueOnce({ importedCount: 3, failedCount: 0, errors: [], dryRun: true })
+    vi.mocked(studentsApi.import).mockResolvedValueOnce(anImportResult({ importedCount: 3, failedCount: 0, errors: [], dryRun: true }))
     const user = await setup()
     await user.click(screen.getByRole('button', { name: 'Check file' }))
     expect(await screen.findByRole('button', { name: 'Confirm import' })).toBeEnabled()
@@ -161,8 +162,8 @@ describe('ImportStudentsPage cache refresh', () => {
     xlsxState.rows = null
     vi.mocked(schoolsApi.list).mockResolvedValue([])
     vi.mocked(studentsApi.import)
-      .mockResolvedValueOnce({ importedCount: 2, failedCount: 0, errors: [], dryRun: true })
-      .mockResolvedValueOnce({ importedCount: 2, failedCount: 0, errors: [] })
+      .mockResolvedValueOnce(anImportResult({ importedCount: 2, failedCount: 0, errors: [], dryRun: true }))
+      .mockResolvedValueOnce(anImportResult({ importedCount: 2, failedCount: 0, errors: [] }))
     authState.current = makeAuth(makeUser('Admin'))
     const { queryClient } = renderWithProviders(<ImportStudentsPage />, { route: '/students/import' })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')

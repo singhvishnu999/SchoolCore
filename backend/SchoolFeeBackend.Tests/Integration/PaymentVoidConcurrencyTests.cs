@@ -26,7 +26,7 @@ public class PaymentVoidConcurrencyTests
 
         // Line the voids up behind a held payment lock so they all start while the payment is still Active.
         Task<HttpResponseMessage>[] voids;
-        using (var scope = _factory.Services.CreateScope())
+        using (var scope = _factory.CreateTrustedScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
             await using var transaction = await db.Database.BeginTransactionAsync();

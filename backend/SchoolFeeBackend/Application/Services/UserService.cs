@@ -49,7 +49,9 @@ public class UserService
             throw new ValidationException(strengthError);
         }
 
-        var existingUser = await _db.AppUsers.AnyAsync(u => u.Username == normalizedUsername);
+        // Usernames are unique across ALL schools (login looks them up globally): an Admin must also see a clash with
+        // another school's account here, instead of hitting the unique index.
+        var existingUser = await _db.AppUsers.IgnoreQueryFilters().AnyAsync(u => u.Username == normalizedUsername);
         if (existingUser)
         {
             throw new ValidationException("A user with that username already exists.");
@@ -67,7 +69,7 @@ public class UserService
         };
 
         _db.AppUsers.Add(user);
-        _db.AuditLogEntries.Add(Audit(user, "Created", null, user.Username, actor.Username, "User created"));
+        // Audited automatically ("Created", "User created").
         await _db.SaveChangesAsync();
         return ToDto(user);
     }
@@ -118,15 +120,7 @@ public class UserService
         user.Role = role;
         user.SchoolId = schoolId;
         user.Remarks = remarks;
-        if (role != oldRole) _db.AuditLogEntries.Add(Audit(user, "Role", oldRole, role, actor.Username, "User role changed"));
-        if (schoolId != oldSchoolId)
-        {
-            var schoolChange = Audit(user, "SchoolId", oldSchoolId, schoolId, actor.Username, "User school changed");
-            // A move between two schools names both of them, so neither school's Admin may see it: keep it SuperAdmin-only.
-            if (oldSchoolId is not null && schoolId is not null) schoolChange.SchoolId = string.Empty;
-            _db.AuditLogEntries.Add(schoolChange);
-        }
-        if (remarks != oldRemarks) _db.AuditLogEntries.Add(Audit(user, "Remarks", oldRemarks, remarks, actor.Username, "User remarks changed"));
+        // Each changed field is audited automatically (a move between two schools as a SuperAdmin-only entry).
         await _db.SaveChangesAsync();
         if (transaction is not null) await transaction.CommitAsync();
         return ToDto(user);
@@ -160,7 +154,7 @@ public class UserService
         }
 
         user.Active = active;
-        _db.AuditLogEntries.Add(Audit(user, "Active", (!active).ToString(), active.ToString(), actor.Username, "User activation changed"));
+        // Audited automatically ("Active", "User activation changed").
         await _db.SaveChangesAsync();
         if (transaction is not null) await transaction.CommitAsync();
         return true;
@@ -185,7 +179,7 @@ public class UserService
         await EnsureNotLastActiveSuperAdminAsync(user, "delete");
 
         _db.AppUsers.Remove(user);
-        _db.AuditLogEntries.Add(Audit(user, "Deleted", user.Username, null, actor.Username, "User deleted"));
+        // Audited automatically ("Deleted", "User deleted").
         await _db.SaveChangesAsync();
         if (transaction is not null) await transaction.CommitAsync();
         return true;
@@ -213,8 +207,9 @@ public class UserService
 
         user.Password = _passwordService.HashPassword(newPassword);
         user.SecurityStamp = AppUser.NewSecurityStamp();
-        // Never record password values (not even hashes) in the audit log.
-        _db.AuditLogEntries.Add(Audit(user, "Password", null, null, actor.Username, "Password reset by an administrator"));
+        // Audited automatically as "Password" with no values (never the password or its hash); this endpoint is an
+        // administrator reset even when an admin uses it on their own account.
+        _db.Audit.SetReason(user, "Password reset by an administrator");
         await _db.SaveChangesAsync();
         return true;
     }
@@ -232,7 +227,8 @@ public class UserService
 
         // Serializes changes that could remove the last active SuperAdmin (two SuperAdmins deactivating each other at once).
         await _db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7301202601)");
-        var otherActiveSuperAdmins = await _db.AppUsers.CountAsync(u => u.Role == "SuperAdmin" && u.Active && u.Id != user.Id);
+        // A global invariant: count SuperAdmins across the whole table, whatever the caller's tenant filter would show.
+        var otherActiveSuperAdmins = await _db.AppUsers.IgnoreQueryFilters().CountAsync(u => u.Role == "SuperAdmin" && u.Active && u.Id != user.Id);
         if (otherActiveSuperAdmins == 0)
         {
             throw new ValidationException($"You cannot {action} the last active SuperAdmin.");
@@ -301,17 +297,4 @@ public class UserService
         => new(new ValidationResult(message, new[] { field }), null, null);
 
     private static UserDto ToDto(AppUser user) => new(user.Id, user.SchoolId, user.Username, user.Role, user.Active, user.LastLogin, user.Remarks);
-
-    private static AuditLogEntry Audit(AppUser user, string field, string? oldValue, string? newValue, string? actorUsername, string reason) => new()
-    {
-        SchoolId = user.SchoolId ?? string.Empty,
-        TableName = "AppUser",
-        RecordId = user.Id,
-        Field = field,
-        OldValue = oldValue,
-        NewValue = newValue,
-        ChangedBy = string.IsNullOrWhiteSpace(actorUsername) ? "System" : actorUsername,
-        ChangedAt = DateTime.UtcNow.ToString("o"),
-        Reason = reason,
-    };
 }

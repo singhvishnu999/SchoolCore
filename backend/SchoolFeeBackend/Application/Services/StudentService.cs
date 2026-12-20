@@ -176,7 +176,8 @@ public class StudentService
             _db.StudentCharges.AddRange(charges);
         }
 
-        _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, "student", null, Describe(student), changedBy, $"{reason} ({charges.Count} charges generated)"));
+        // Audited automatically on save: one "student" entry, "{reason} ({n} charges generated)", covering the charges.
+        _db.Audit.SetReason(student, reason);
         return charges;
     }
 
@@ -195,7 +196,6 @@ public class StudentService
 
         await ValidateStudentUniquenessAsync(student.SchoolId, request.AdmissionNo, request.Name, request.FatherName, request.MotherName, student.Id);
 
-        var before = AuditedValues(student);
         var previousClassId = student.ClassId;
         var previousTransportArea = EffectiveTransportArea(student.TransportOpted, student.TransportArea);
         var wasActive = IsActive(student.Status);
@@ -222,15 +222,7 @@ public class StudentService
         student.AdmissionDate = StudentDates.ParseOptionalIso(request.AdmissionDate);
         student.Status = request.Status;
 
-        var after = AuditedValues(student);
-        foreach (var (field, oldValue) in before)
-        {
-            var newValue = after[field];
-            if (!string.Equals(oldValue ?? string.Empty, newValue ?? string.Empty, StringComparison.Ordinal))
-            {
-                _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, field, oldValue, newValue, changedBy, "Student updated"));
-            }
-        }
+        // Every changed field is audited automatically on save (one "Student updated" entry per field).
 
         // Leaving (Left/Alumni) drops the future unpaid monthly charges; returning to Active regenerates them.
         var statusChanged = wasActive != IsActive(student.Status);
@@ -290,6 +282,8 @@ public class StudentService
         var withAnyPayments = allocations.Select(a => a.StudentChargeId).ToHashSet();
 
         var replaced = futureCandidates.Where(c => !withActivePayments.Contains(c.Id)).ToList();
+        // Reported by the caller's single "charges" summary entry instead of one automatic entry per charge.
+        _db.Audit.SkipRange(replaced);
         int removed = 0, voided = 0;
         foreach (var charge in replaced)
         {
@@ -333,6 +327,7 @@ public class StudentService
         if (added.Count > 0)
         {
             _db.StudentCharges.AddRange(added);
+            _db.Audit.SkipRange(added);
         }
 
         var kept = futureCandidates.Count - replaced.Count;
@@ -379,14 +374,12 @@ public class StudentService
         _db.StudentCharges.RemoveRange(charges);
 
         _db.Students.Remove(student);
-        _db.AuditLogEntries.Add(NewAudit(student.SchoolId, student.Id, "student", Describe(student), null, changedBy, $"Student deleted ({charges.Count} charges removed)"));
+        // Audited automatically: one "student" entry, "Student deleted ({n} charges removed)", covering the charges.
         await _db.SaveChangesAsync();
         return true;
     }
 
     // ---------------------------------------------------------------- audit
-
-    private static string Describe(Student s) => $"#{s.AdmissionNo} {s.Name} ({s.ClassName})";
 
     private static AuditLogEntry NewAudit(string schoolId, string recordId, string? field, string? oldValue, string? newValue, string? changedBy, string reason) => new()
     {
@@ -401,29 +394,6 @@ public class StudentService
         Reason = reason,
     };
 
-    private static Dictionary<string, string?> AuditedValues(Student s) => new()
-    {
-        ["admission_no"] = s.AdmissionNo.ToString(CultureInfo.InvariantCulture),
-        ["name"] = s.Name,
-        ["class"] = s.ClassName,
-        ["status"] = s.Status,
-        ["transport_opted"] = s.TransportOpted ? "true" : "false",
-        ["transport_area"] = s.TransportArea,
-        ["father_name"] = s.FatherName,
-        ["mother_name"] = s.MotherName,
-        ["dob"] = IsoDate.ToText(s.Dob),
-        ["gender"] = s.Gender,
-        ["contact_no"] = s.ContactNo,
-        ["address"] = s.Address,
-        ["village"] = s.Village,
-        ["admission_fee"] = s.AdmissionFee?.ToString("0.00", CultureInfo.InvariantCulture),
-        ["admission_date"] = IsoDate.ToText(s.AdmissionDate),
-        ["previous_school"] = s.PreviousSchool,
-        ["tc_number"] = s.TcNumber,
-        ["birth_certificate_submitted"] = s.BirthCertificateSubmitted ? "true" : "false",
-        ["aadhaar_submitted"] = s.AadhaarSubmitted ? "true" : "false",
-        ["remarks"] = s.Remarks,
-    };
 
     // ---------------------------------------------------------------- uniqueness
 

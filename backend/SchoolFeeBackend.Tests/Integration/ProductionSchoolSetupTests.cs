@@ -66,7 +66,7 @@ public sealed class ProductionSchoolSetupTests : IClassFixture<ProductionSchoolS
 
         public async Task<T> WithDbAsync<T>(Func<SchoolFeeContext, Task<T>> action)
         {
-            using var scope = Factory.Services.CreateScope();
+            using var scope = ApiFactory.CreateTrustedScope(Factory.Services);
             return await action(scope.ServiceProvider.GetRequiredService<SchoolFeeContext>());
         }
 

@@ -70,7 +70,8 @@ export function SchoolStep({
       academicYearStartMonth: startMonth,
       currentAcademicYear: school?.currentAcademicYear ?? defaultAcademicYear(startMonth),
       receiptPrefix: school?.receiptPrefix ?? '',
-      status: school?.status ?? 'Active',
+      // The API stores the status as free text; this form only offers Active / Suspended.
+      status: school?.status === 'Suspended' ? 'Suspended' : 'Active',
     },
   })
 

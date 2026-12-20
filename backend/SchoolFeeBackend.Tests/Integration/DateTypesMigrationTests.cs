@@ -25,7 +25,7 @@ public class DateTypesMigrationTests
         try
         {
             var options = new DbContextOptionsBuilder<SchoolFeeContext>().UseNpgsql(database.ConnectionString).Options;
-            await using var db = new SchoolFeeContext(options);
+            await using var db = new SchoolFeeContext(options, FixedTenantContext.AllSchools);
             await db.GetService<IMigrator>().MigrateAsync(PreviousMigration);
             await db.Database.ExecuteSqlRawAsync(legacySql);
             await test(db);

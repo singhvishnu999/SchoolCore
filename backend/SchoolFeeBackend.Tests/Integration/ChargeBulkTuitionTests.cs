@@ -28,7 +28,7 @@ public class ChargeBulkTuitionTests
 
         // Start both runs together (e.g. a double-clicked Generate button) behind a held ledger lock.
         Task<HttpResponseMessage>[] runs;
-        using (var scope = _factory.Services.CreateScope())
+        using (var scope = _factory.CreateTrustedScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
             await using var transaction = await db.Database.BeginTransactionAsync();

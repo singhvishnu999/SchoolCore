@@ -43,14 +43,15 @@ describe('api module', () => {
     expect(result.total).toBe(1)
   })
 
-  it('student import sends dryRun=true only for the dry run and normalizes the result', async () => {
-    const requests = respondWith({ ImportedCount: 2, FailedCount: 1, Errors: ['Row 2: bad'] })
+  it('student import sends dryRun=true only for the dry run and returns the result', async () => {
+    // The API's camelCase ImportResult (see openapi.json); a missing dryRun reads as false.
+    const requests = respondWith({ importedCount: 2, failedCount: 1, errors: ['Row 2: bad'] })
     const file = new File(['x'], 'a.xlsx')
     const dry = await studentsApi.import(file, 's1', { dryRun: true })
     await studentsApi.import(file, 's1')
     expect(requests[0].params).toEqual({ schoolId: 's1', dryRun: true })
     expect(requests[1].params).toEqual({ schoolId: 's1' })
-    expect(dry).toEqual({ importedCount: 2, failedCount: 1, errors: ['Row 2: bad'], dryRun: undefined })
+    expect(dry).toEqual({ importedCount: 2, failedCount: 1, errors: ['Row 2: bad'], dryRun: false })
   })
 
   it('posts change-password and reset-password with the contract bodies', async () => {

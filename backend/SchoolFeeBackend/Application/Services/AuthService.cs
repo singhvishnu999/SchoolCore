@@ -34,7 +34,9 @@ public class AuthService
         }
 
         var normalizedUsername = request.Username.Trim();
-        var user = await _db.AppUsers.FirstOrDefaultAsync(u => u.Username == normalizedUsername);
+        // Signing in happens before there is an authenticated user (tenant), so the school filter would hide every
+        // account; usernames are unique across all schools.
+        var user = await _db.AppUsers.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Username == normalizedUsername);
         if (user is null)
         {
             _passwordService.VerifyPassword(request.Password, DummyPasswordHash.Value);
@@ -96,6 +98,9 @@ public class AuthService
         }
 
         user.LastLogin = DateTime.UtcNow.ToString("o");
+        // The LoginSuccess entry below is the record of this save; the automatic audit trail must not also report the
+        // LastLogin update or a legacy plaintext password being re-stored as a hash as a "password change".
+        _db.Audit.Skip(user);
         _db.AuditLogEntries.Add(new AuditLogEntry
         {
             SchoolId = user.SchoolId ?? string.Empty,
@@ -118,6 +123,9 @@ public class AuthService
     public async Task<AuthUserDto?> GetAuthUserAsync(string userId)
     {
         var row = await _db.AppUsers
+            // Also called by login, before the request is authenticated (no tenant yet): this reads exactly the
+            // account that just proved its password, and its own school (applies to the whole query, subquery included).
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .Where(u => u.Id == userId)
             .Select(u => new
@@ -185,16 +193,7 @@ public class AuthService
 
         user.Password = _passwordService.HashPassword(request.NewPassword);
         user.SecurityStamp = AppUser.NewSecurityStamp();
-        _db.AuditLogEntries.Add(new AuditLogEntry
-        {
-            SchoolId = user.SchoolId ?? string.Empty,
-            TableName = "AppUser",
-            RecordId = user.Id,
-            Field = "Password",
-            ChangedBy = user.Username,
-            ChangedAt = DateTime.UtcNow.ToString("o"),
-            Reason = "Password changed by the user"
-        });
+        // Audited automatically ("Password", no values, "Password changed by the user": the actor is the user).
         await _db.SaveChangesAsync();
 
         return ChangePasswordResult.Succeeded(GenerateJwt(user));

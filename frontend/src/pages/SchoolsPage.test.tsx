@@ -4,14 +4,15 @@ import userEvent from '@testing-library/user-event'
 import { feeStructuresApi, schoolsApi, studentsApi, usersApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import { SchoolsPage } from './SchoolsPage'
+import { aClass, aFeeStructure, aSchool, aUser } from '@/test/fixtures'
 
 vi.mock('@/api')
 
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
-const school = { id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA' }
-const otherSchool = { id: 'school-2', name: 'Hill Top School', directorName: 'Mr. Other', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'HTS' }
+const school = aSchool({ id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'GVA' })
+const otherSchool = aSchool({ id: 'school-2', name: 'Hill Top School', directorName: 'Mr. Other', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: 'HTS' })
 
 function rowOf(name: string) {
   return screen.getAllByText(name).map((el) => el.closest('tr')).find(Boolean) as HTMLTableRowElement
@@ -182,7 +183,7 @@ describe('SchoolsPage', () => {
         { id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 },
         { id: 'c2', schoolId: 'school-2', name: 'Other School Class', sortOrder: 1 },
       ])
-      vi.mocked(studentsApi.createClass).mockResolvedValue({})
+      vi.mocked(studentsApi.createClass).mockResolvedValue(aClass())
     })
 
     it('Admin gets "My School": only their own school, no add / delete / school picker', async () => {
@@ -267,8 +268,8 @@ describe('SchoolsPage setup wizard entry points', () => {
       { id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 },
       { id: 'c2', schoolId: 'school-2', name: 'Class 1', sortOrder: 1 },
     ])
-    vi.mocked(feeStructuresApi.list).mockResolvedValue([{ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 500 }])
-    vi.mocked(usersApi.list).mockResolvedValue([{ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true }])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([aFeeStructure({ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 500 })])
+    vi.mocked(usersApi.list).mockResolvedValue([aUser({ id: 'u1', username: 'gva.admin', role: 'Admin', schoolId: 'school-1', active: true })])
   })
 
   it('SuperAdmin gets "Set up new school" and "Continue setup" only for incomplete schools', async () => {

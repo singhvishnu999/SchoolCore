@@ -5,6 +5,7 @@ import { chargeTypesApi, schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
 import { ExtraChargesPage } from './ExtraChargesPage'
+import { aCharge, aStudent } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -46,10 +47,10 @@ describe('ExtraChargesPage role gating', () => {
 
 describe('ExtraChargesPage editing', () => {
   const students = [
-    { id: 'stu-a', schoolId: 'school-1', name: 'Aarav', admissionNo: 1 },
-    { id: 'stu-b', schoolId: 'school-1', name: 'Bela', admissionNo: 2 },
+    aStudent({ id: 'stu-a', schoolId: 'school-1', name: 'Aarav', admissionNo: 1 }),
+    aStudent({ id: 'stu-b', schoolId: 'school-1', name: 'Bela', admissionNo: 2 }),
   ]
-  const chargeOf = (studentId: string) => ({
+  const chargeOf = (studentId: string) => aCharge({
     id: `charge-${studentId}`, schoolId: 'school-1', studentId, chargeTypeId: 't-other', chargeTypeName: 'Other',
     amount: 250, dueDate: '2026-08-01', academicYear: '2026-27', status: 'Active',
   })
@@ -58,7 +59,7 @@ describe('ExtraChargesPage editing', () => {
     vi.mocked(studentsApi.list).mockResolvedValue(students)
     vi.mocked(chargeTypesApi.list).mockResolvedValue([{ id: 't-other', name: 'Other', isRecurringMonthly: false }])
     vi.mocked(studentsApi.ledger).mockImplementation(async (id: string) => ({ charges: [chargeOf(id)], payments: [] }))
-    vi.mocked(studentsApi.updateCharge).mockResolvedValue({})
+    vi.mocked(studentsApi.updateCharge).mockResolvedValue(aCharge())
   })
 
   it('switching to another student drops the charge being edited (it belongs to the previous student)', async () => {

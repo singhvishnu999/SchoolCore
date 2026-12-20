@@ -153,17 +153,7 @@ public class StudentChargeService
         };
 
         _db.StudentCharges.Add(charge);
-        _db.AuditLogEntries.Add(new AuditLogEntry
-        {
-            SchoolId = student.SchoolId,
-            TableName = "student_charges",
-            RecordId = charge.Id,
-            Field = "amount",
-            NewValue = charge.Amount.ToString(),
-            ChangedBy = ChangedByOrSystem(changedBy),
-            ChangedAt = DateTime.UtcNow.ToString("o"),
-            Reason = "Manual student charge added",
-        });
+        // Audited automatically ("amount", "Manual student charge added").
 
         await _db.SaveChangesAsync();
         return charge;
@@ -198,24 +188,14 @@ public class StudentChargeService
             throw new ValidationException($"Amount cannot be lower than the {allocatedAmount} already paid against this charge.");
         }
 
-        var oldAmount = charge.Amount;
-        var oldDueDate = charge.DueDate;
         charge.Date = date;
         charge.Description = request.Description ?? charge.Description;
         charge.Remarks = request.Remarks ?? charge.Remarks;
         charge.Amount = amount;
         charge.DueDate = dueDate;
 
-        // Changing what a family owes is a financial change and is audited like charge creation and payments.
-        if (oldAmount != charge.Amount)
-        {
-            _db.AuditLogEntries.Add(NewChargeAudit(charge, "amount", FormatAmount(oldAmount), FormatAmount(charge.Amount), changedBy, "Student charge updated"));
-        }
-
-        if (oldDueDate != charge.DueDate)
-        {
-            _db.AuditLogEntries.Add(NewChargeAudit(charge, "due_date", IsoDate.ToText(oldDueDate), IsoDate.ToText(charge.DueDate), changedBy, "Student charge updated"));
-        }
+        // Changing what a family owes is a financial change: every changed field (amount, due date, ...) is audited
+        // automatically on save, inside this transaction.
 
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -250,7 +230,7 @@ public class StudentChargeService
         }
 
         _db.StudentCharges.Remove(charge);
-        _db.AuditLogEntries.Add(NewChargeAudit(charge, "amount", FormatAmount(charge.Amount), null, changedBy, $"Student charge deleted ({charge.ChargeTypeName}, due {IsoDate.ToText(charge.DueDate)})"));
+        // Audited automatically ("amount" old value, "Student charge deleted (type, due date)").
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
         return true;
@@ -333,6 +313,9 @@ public class StudentChargeService
         if (charges.Any())
         {
             _db.StudentCharges.AddRange(charges);
+            // Bulk generation was never audited per charge (it can create one charge per student of the school); keep
+            // the automatic audit trail from flooding the log with one entry per generated charge.
+            _db.Audit.SkipRange(charges);
             await _db.SaveChangesAsync();
         }
 
@@ -355,23 +338,6 @@ public class StudentChargeService
 
         return GetAcademicYearStartDate(_clock.Today, startMonth);
     }
-
-    private static string ChangedByOrSystem(string? changedBy) => string.IsNullOrWhiteSpace(changedBy) ? "system" : changedBy;
-
-    private static string FormatAmount(decimal amount) => amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-
-    private static AuditLogEntry NewChargeAudit(StudentCharge charge, string field, string? oldValue, string? newValue, string? changedBy, string reason) => new()
-    {
-        SchoolId = charge.SchoolId,
-        TableName = "student_charges",
-        RecordId = charge.Id,
-        Field = field,
-        OldValue = oldValue,
-        NewValue = newValue,
-        ChangedBy = ChangedByOrSystem(changedBy),
-        ChangedAt = DateTime.UtcNow.ToString("o"),
-        Reason = reason,
-    };
 
     private Task<decimal> GetActiveAllocatedAmountAsync(string chargeId)
         => _db.Payments

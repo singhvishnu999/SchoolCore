@@ -31,7 +31,7 @@ function itemLabel(item: Item): { title: string; detail: string | null } {
 
 function itemsOf(receipt: Receipt): Item[] {
   if (receipt.items?.length) return receipt.items
-  return receipt.payment.allocations.map((a) => ({ studentChargeId: a.studentChargeId, chargeTypeName: a.chargeTypeName, amountApplied: a.amountApplied }))
+  return receipt.payment.allocations.map((a) => ({ studentChargeId: a.studentChargeId, chargeTypeName: a.chargeTypeName, description: null, dueDate: null, amountApplied: a.amountApplied }))
 }
 
 /** The printable receipt, in the chosen layout. The page around it supplies the @page rules. */

@@ -5,6 +5,7 @@ import { schoolsApi, usersApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { AppUser, Role } from '@/types'
 import { UsersPage } from './UsersPage'
+import { aSchool, aUser } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -13,13 +14,13 @@ vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
 // makeUser ids are `user-<role>`, so superadmin.user / admin.user are the signed-in user's own rows.
 const users: AppUser[] = [
-  { id: 'u-super', schoolId: null, username: 'root.super', role: 'SuperAdmin', active: true },
-  { id: 'user-superadmin', schoolId: null, username: 'superadmin.user', role: 'SuperAdmin', active: true },
-  { id: 'user-admin', schoolId: 'school-1', username: 'admin.user', role: 'Admin', active: true },
-  { id: 'u-admin', schoolId: 'school-1', username: 'school.admin', role: 'Admin', active: true },
-  { id: 'u-admin2', schoolId: 'school-2', username: 'other.admin', role: 'Admin', active: true },
-  { id: 'u-staff', schoolId: 'school-1', username: 'desk.staff', role: 'Staff', active: true, remarks: 'Front desk' },
-  { id: 'u-staff2', schoolId: 'school-2', username: 'other.staff', role: 'Staff', active: true },
+  aUser({ id: 'u-super', schoolId: null, username: 'root.super', role: 'SuperAdmin', active: true }),
+  aUser({ id: 'user-superadmin', schoolId: null, username: 'superadmin.user', role: 'SuperAdmin', active: true }),
+  aUser({ id: 'user-admin', schoolId: 'school-1', username: 'admin.user', role: 'Admin', active: true }),
+  aUser({ id: 'u-admin', schoolId: 'school-1', username: 'school.admin', role: 'Admin', active: true }),
+  aUser({ id: 'u-admin2', schoolId: 'school-2', username: 'other.admin', role: 'Admin', active: true }),
+  aUser({ id: 'u-staff', schoolId: 'school-1', username: 'desk.staff', role: 'Staff', active: true, remarks: 'Front desk' }),
+  aUser({ id: 'u-staff2', schoolId: 'school-2', username: 'other.staff', role: 'Staff', active: true }),
 ]
 
 const ACTIONS = ['Edit', 'Reset password', 'Disable', 'Delete']
@@ -52,12 +53,12 @@ describe('UsersPage', () => {
   beforeEach(() => {
     vi.mocked(usersApi.list).mockResolvedValue(users)
     vi.mocked(schoolsApi.list).mockResolvedValue([
-      { id: 'school-1', name: 'Green Valley Academy' },
-      { id: 'school-2', name: 'Hill Top School' },
+      aSchool({ id: 'school-1', name: 'Green Valley Academy' }),
+      aSchool({ id: 'school-2', name: 'Hill Top School' }),
     ])
     vi.mocked(usersApi.resetPassword).mockResolvedValue(undefined)
-    vi.mocked(usersApi.create).mockResolvedValue({})
-    vi.mocked(usersApi.update).mockImplementation(async (id, input) => ({ ...users.find((u) => u.id === id)!, ...input, remarks: input.remarks ?? undefined }))
+    vi.mocked(usersApi.create).mockResolvedValue(aUser())
+    vi.mocked(usersApi.update).mockImplementation(async (id, input) => ({ ...users.find((u) => u.id === id)!, ...input, schoolId: input.schoolId ?? null, remarks: input.remarks ?? null }))
   })
 
   describe('row actions', () => {

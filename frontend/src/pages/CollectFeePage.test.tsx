@@ -5,8 +5,9 @@ import { Route, useLocation, useParams } from 'react-router-dom'
 import { paymentsApi, studentsApi } from '@/api'
 import { deferred, makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import { AUTO_PRINT_KEY } from '@/lib/devicePrefs'
-import type { Role, Student } from '@/types'
+import type { Payment, Role, Student } from '@/types'
 import { CollectFeePage } from './CollectFeePage'
+import { aCharge, aPayment, aStudent } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -18,10 +19,10 @@ const PAST = '2020-04-10'
 const FUTURE = '2099-04-10'
 
 function makeStudent(id: string, name: string, admissionNo: number, overrides: Partial<Student> = {}): Student {
-  return {
+  return aStudent({
     id, schoolId: 'school-1', name, admissionNo, classId: 'cls-5', className: 'Class 5', transportOpted: false,
     fatherName: `Father of ${name}`, motherName: 'Sita Devi', status: 'Active', ...overrides,
-  }
+  })
 }
 
 const student = makeStudent(STUDENT_ID, 'Aarav Kumar', 101, { fatherName: 'Raj Kumar' })
@@ -30,16 +31,16 @@ const belinda = makeStudent('stu-3', 'Belinda Rai', 103, { status: 'Left' })
 const studentsById: Record<string, Student> = { [student.id]: student, [bela.id]: bela, [belinda.id]: belinda }
 
 function charge(id: string, chargeTypeName: string, amount: number, dueDate: string, status: 'Active' | 'Voided' = 'Active') {
-  return { id, schoolId: 'school-1', studentId: STUDENT_ID, chargeTypeId: `t-${chargeTypeName}`, chargeTypeName, amount, dueDate, academicYear: '2026-27', status }
+  return aCharge({ id, schoolId: 'school-1', studentId: STUDENT_ID, chargeTypeId: `t-${chargeTypeName}`, chargeTypeName, amount, dueDate, academicYear: '2026-27', status })
 }
 
 function payment(id: string, status: 'Active' | 'Voided', allocations: [string, number][]) {
-  return {
+  return aPayment({
     id,
     status,
     amountReceived: allocations.reduce((sum, [, amt]) => sum + amt, 0),
     allocations: allocations.map(([studentChargeId, amountApplied], i) => ({ id: `${id}-a${i}`, studentChargeId, chargeTypeName: 'Tuition', amountApplied })),
-  }
+  })
 }
 
 /**
@@ -124,7 +125,7 @@ describe('CollectFeePage', () => {
     vi.mocked(studentsApi.feeStatus).mockImplementation(async (id: string) => ({ studentId: id, academicYear: '2026-27', totalDue: 1500, totalPaid: 400, balance: 1100 }))
     vi.mocked(studentsApi.ledger).mockResolvedValue(ledger)
     vi.mocked(studentsApi.listPaged).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-    vi.mocked(paymentsApi.create).mockImplementation(async (input) => ({
+    vi.mocked(paymentsApi.create).mockImplementation(async (input) => aPayment({
       id: 'pay-1',
       receiptNo: 'RPS-00042',
       amountReceived: input.amountReceived,
@@ -469,7 +470,7 @@ describe('CollectFeePage', () => {
     })
 
     it('a double click on Confirm only records the payment once', async () => {
-      const pending = deferred<{ id: string; receiptNo: string; amountReceived: number }>()
+      const pending = deferred<Payment>()
       vi.mocked(paymentsApi.create).mockReturnValue(pending.promise)
       const { input } = await renderLoaded('Staff')
       const user = userEvent.setup()
@@ -482,13 +483,13 @@ describe('CollectFeePage', () => {
       expect(confirmButton()).toBeDisabled()
       expect(paymentsApi.create).toHaveBeenCalledTimes(1)
 
-      await act(async () => pending.resolve({ id: 'pay-1', receiptNo: 'RPS-00042', amountReceived: 500 }))
+      await act(async () => pending.resolve(aPayment({ id: 'pay-1', receiptNo: 'RPS-00042', amountReceived: 500 })))
       expect(await screen.findByText('Payment recorded')).toBeInTheDocument()
       expect(paymentsApi.create).toHaveBeenCalledTimes(1)
     })
 
     it('back-to-back confirmations (e.g. Enter + click) only record the payment once', async () => {
-      const pending = deferred<{ id: string; receiptNo: string; amountReceived: number }>()
+      const pending = deferred<Payment>()
       vi.mocked(paymentsApi.create).mockReturnValue(pending.promise)
       const { input, form } = await renderLoaded('Staff')
 
@@ -506,14 +507,14 @@ describe('CollectFeePage', () => {
       })
       expect(paymentsApi.create).toHaveBeenCalledTimes(1)
 
-      await act(async () => pending.resolve({ id: 'pay-1', receiptNo: 'RPS-00042', amountReceived: 500 }))
+      await act(async () => pending.resolve(aPayment({ id: 'pay-1', receiptNo: 'RPS-00042', amountReceived: 500 })))
       expect(await screen.findByText('Payment recorded')).toBeInTheDocument()
     })
 
     it('allows retrying after a failed request', async () => {
       vi.mocked(paymentsApi.create)
         .mockRejectedValueOnce({ problem: { title: 'Payment service unavailable' } })
-        .mockResolvedValueOnce({ id: 'pay-2', receiptNo: 'RPS-00043', amountReceived: 500 })
+        .mockResolvedValueOnce(aPayment({ id: 'pay-2', receiptNo: 'RPS-00043', amountReceived: 500 }))
       const { input } = await renderLoaded('Staff')
       const user = userEvent.setup()
 

@@ -42,7 +42,7 @@ export function FeesStep({
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
       .map((c) => {
         const fee = feeStructures.find((f) => f.classId === c.id)
-        return { classId: c.id, className: c.name, feeId: fee?.id, amount: fee ? String(fee.monthlyTuitionFee) : '', savedAmount: fee?.monthlyTuitionFee, notes: fee?.notes }
+        return { classId: c.id, className: c.name, feeId: fee?.id, amount: fee ? String(fee.monthlyTuitionFee) : '', savedAmount: fee?.monthlyTuitionFee, notes: fee?.notes ?? undefined }
       }),
   )
   const [copyAmount, setCopyAmount] = useState('')

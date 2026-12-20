@@ -90,7 +90,7 @@ export function ReceiptPage() {
   if (!receipt) return <EmptyState title="Receipt not found" hint="It may have been removed, or it belongs to another school." />
 
   const { payment } = receipt
-  const fallbackSchoolName = user?.schoolId === payment.schoolId ? user?.schoolName : undefined
+  const fallbackSchoolName = user?.schoolId === payment.schoolId ? user?.schoolName ?? undefined : undefined
 
   return (
     <div className="mx-auto max-w-3xl">

@@ -28,7 +28,7 @@ public class ChargeEditTests
     /// </summary>
     private async Task<HttpResponseMessage> RunWhilePaymentInFlightAsync(string studentId, string chargeId, decimal amount, Func<Task<HttpResponseMessage>> whileInFlight)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.CreateTrustedScope();
         var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
         await using var transaction = await db.Database.BeginTransactionAsync();
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", PaymentLockKey);

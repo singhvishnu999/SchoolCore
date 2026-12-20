@@ -9,7 +9,11 @@ public static class SeedData
     /// <param name="clock">Business clock (IST); defaults to the system clock. The demo data is dated relative to it.</param>
     public static void Initialize(SchoolFeeContext context, SchoolClock? clock = null)
     {
-        if (context.Schools.Any())
+        // Demo data is not a user action: it was never audited, and the automatic audit trail must not log it either.
+        using var noAudit = context.Audit.Suppress();
+
+        // Startup has no signed-in user, so the tenant filter would hide every school: "is the database empty?" must see all.
+        if (context.Schools.IgnoreQueryFilters().Any())
         {
             EnsureDefaultUsers(context);
             return;
@@ -267,10 +271,14 @@ public static class SeedData
 
     public static void EnsureDefaultUsers(SchoolFeeContext context)
     {
+        // Seeded accounts were never audited (no acting user); keep it that way.
+        using var noAudit = context.Audit.Suppress();
+
         // Bootstrap accounts are only created for an empty user table. Existing accounts are never touched:
         // previously every startup reset these users' passwords to the well-known defaults below, re-activated
         // them and reassigned their role/school, undoing password changes and deactivations.
-        if (context.AppUsers.Any())
+        // Startup has no signed-in user: the tenant filter would hide every account, so check the whole table.
+        if (context.AppUsers.IgnoreQueryFilters().Any())
         {
             return;
         }
@@ -278,7 +286,7 @@ public static class SeedData
         // On a fresh database the seeded school is only tracked (not yet saved) when this runs, so check Local first;
         // querying the database alone would leave the school-scoped accounts without a school.
         var defaultSchoolId = context.Schools.Local.FirstOrDefault()?.Id
-            ?? context.Schools.OrderBy(s => s.Id).Select(s => s.Id).FirstOrDefault();
+            ?? context.Schools.IgnoreQueryFilters().OrderBy(s => s.Id).Select(s => s.Id).FirstOrDefault();
 
         var passwordService = new PasswordService();
         var defaultUsers = new List<(string Username, string Role, string? SchoolId, string Password, bool Active)>
@@ -370,7 +378,8 @@ public static class SeedData
     /// </summary>
     public static void EnsureBootstrapSuperAdmin(SchoolFeeContext context, IConfiguration configuration, PasswordService passwordService, ILogger logger)
     {
-        if (context.AppUsers.Any())
+        // Startup has no signed-in user: the tenant filter would hide every account, so check the whole table.
+        if (context.AppUsers.IgnoreQueryFilters().Any())
         {
             return;
         }
@@ -400,6 +409,8 @@ public static class SeedData
             return;
         }
 
+        // Not audited, as before: there is no acting user at startup (the warning below records it in the logs).
+        using var noAudit = context.Audit.Suppress();
         context.AppUsers.Add(new AppUser
         {
             Id = Guid.NewGuid().ToString(),

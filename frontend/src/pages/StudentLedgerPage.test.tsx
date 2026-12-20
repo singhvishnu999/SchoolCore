@@ -6,16 +6,17 @@ import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/u
 import type { Role } from '@/types'
 import { useLocation } from 'react-router-dom'
 import { StudentLedgerPage } from './StudentLedgerPage'
+import { aCharge, aChargeRule, aPayment, aSchool, aStudent, aTransportFee } from '@/test/fixtures'
 
 vi.mock('@/api')
 
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
-const student = {
+const student = aStudent({
   id: 'stu-1', schoolId: 'school-1', admissionNo: 101, name: 'Aarav Kumar', classId: 'c1', className: 'Class 1',
   transportOpted: false, birthCertificateSubmitted: false, aadhaarSubmitted: false, status: 'Active',
-}
+})
 
 function SearchDisplay() {
   return <div data-testid="search">{useLocation().search}</div>
@@ -26,7 +27,7 @@ function renderLedger(role: Role, route = '/students/stu-1') {
   return renderWithProviders(<><StudentLedgerPage /><SearchDisplay /></>, { route, path: '/students/:id' })
 }
 
-const payment = (id: string, receiptNo: string, status: 'Active' | 'Voided', amountReceived: number) => ({
+const payment = (id: string, receiptNo: string, status: 'Active' | 'Voided', amountReceived: number) => aPayment({
   id, schoolId: 'school-1', studentId: 'stu-1', studentName: 'Aarav Kumar', admissionNo: 101, className: 'Class 1', receiptNo,
   paymentDate: '2026-11-02', amountReceived, concessionGiven: 0, mode: 'Cash', receivedBy: 'admin.rps', status,
   allocations: [{ id: `a-${id}`, studentChargeId: 'ch-1', chargeTypeName: 'Tuition', amountApplied: amountReceived }],
@@ -38,11 +39,11 @@ describe('StudentLedgerPage (student profile)', () => {
     vi.mocked(studentsApi.feeStatus).mockResolvedValue({ studentId: 'stu-1', academicYear: '2026-27', totalDue: 0, totalPaid: 0, balance: 0 })
     vi.mocked(studentsApi.ledger).mockResolvedValue({ charges: [], payments: [] })
     vi.mocked(studentsApi.classes).mockResolvedValue([])
-    vi.mocked(studentsApi.addCharge).mockResolvedValue({})
+    vi.mocked(studentsApi.addCharge).mockResolvedValue(aCharge())
     vi.mocked(transportFeesApi.list).mockResolvedValue([])
     vi.mocked(chargeTypesApi.list).mockResolvedValue([{ id: 'type-exam', name: 'Exam Fee', isRecurringMonthly: false }])
-    vi.mocked(chargeRulesApi.create).mockResolvedValue({})
-    vi.mocked(schoolsApi.list).mockResolvedValue([{ id: 'school-2', name: 'Hill Top School', currentAcademicYear: '2031-32' }])
+    vi.mocked(chargeRulesApi.create).mockResolvedValue(aChargeRule())
+    vi.mocked(schoolsApi.list).mockResolvedValue([aSchool({ id: 'school-2', name: 'Hill Top School', currentAcademicYear: '2031-32' })])
     vi.mocked(auditLogApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   })
 
@@ -157,7 +158,7 @@ describe('StudentLedgerPage (student profile)', () => {
   it('Fees: charges show what was paid on them by active payments only', async () => {
     vi.mocked(studentsApi.ledger).mockResolvedValue({
       charges: [
-        { id: 'ch-1', schoolId: 'school-1', studentId: 'stu-1', chargeTypeId: 'ct-tuition', chargeTypeName: 'Tuition', amount: 800, dueDate: '2026-04-05', academicYear: '2026-27', status: 'Active' },
+        aCharge({ id: 'ch-1', schoolId: 'school-1', studentId: 'stu-1', chargeTypeId: 'ct-tuition', chargeTypeName: 'Tuition', amount: 800, dueDate: '2026-04-05', academicYear: '2026-27', status: 'Active' }),
       ],
       payments: [payment('p-1', 'RPS-00012', 'Active', 500), payment('p-2', 'RPS-00013', 'Voided', 300)],
     })
@@ -214,8 +215,8 @@ describe('StudentLedgerPage (student profile)', () => {
       { id: 'c1-other', schoolId: 'school-2', name: 'Class 1 (Hill Top)', sortOrder: 1 },
     ])
     vi.mocked(transportFeesApi.list).mockResolvedValue([
-      { id: 't1', schoolId: 'school-1', area: 'Sasaram Town', monthlyFee: 400 },
-      { id: 't2', schoolId: 'school-2', area: 'Hill Road', monthlyFee: 500 },
+      aTransportFee({ id: 't1', schoolId: 'school-1', area: 'Sasaram Town', monthlyFee: 400 }),
+      aTransportFee({ id: 't2', schoolId: 'school-2', area: 'Hill Road', monthlyFee: 500 }),
     ])
     vi.mocked(studentsApi.get).mockResolvedValue({ ...student, transportOpted: true, transportArea: 'Sasaram Town' })
     renderLedger('SuperAdmin', '/students/stu-1?tab=payments')

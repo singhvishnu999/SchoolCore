@@ -39,7 +39,8 @@ public class ReferenceService
         string receiptPrefix;
         if (string.IsNullOrWhiteSpace(request.ReceiptPrefix))
         {
-            var taken = (await _db.Schools.Select(s => s.ReceiptPrefix).ToListAsync()).ToHashSet(StringComparer.Ordinal);
+            // Receipt prefixes are unique across ALL schools, so look at every school whatever the caller's filter shows.
+            var taken = (await _db.Schools.IgnoreQueryFilters().Select(s => s.ReceiptPrefix).ToListAsync()).ToHashSet(StringComparer.Ordinal);
             receiptPrefix = ReceiptPrefixes.FirstFree(ReceiptPrefixes.DefaultFor(request.Name), taken);
         }
         else
@@ -71,7 +72,9 @@ public class ReferenceService
 
     private async Task EnsureReceiptPrefixIsFreeAsync(string receiptPrefix, string? exceptSchoolId)
     {
-        if (await _db.Schools.AnyAsync(s => s.ReceiptPrefix == receiptPrefix && s.Id != exceptSchoolId))
+        // Receipt prefixes are unique across ALL schools (unique index), so an Admin editing their own school must also
+        // see a clash with another school's prefix here rather than as a database error.
+        if (await _db.Schools.IgnoreQueryFilters().AnyAsync(s => s.ReceiptPrefix == receiptPrefix && s.Id != exceptSchoolId))
         {
             throw new InvalidOperationException($"Receipt prefix '{receiptPrefix}' is already used by another school.");
         }
@@ -189,6 +192,8 @@ public class ReferenceService
             foreach (var student in await _db.Students.Where(s => s.ClassId == id && s.SchoolId == classroom.SchoolId).ToListAsync())
             {
                 student.ClassName = request.Name;
+                // Only the denormalized copy of the class name changes, not the student: no per-student audit entry.
+                _db.Audit.Skip(student);
             }
 
             foreach (var fee in await _db.FeeStructures.Where(f => f.ClassId == id && f.SchoolId == classroom.SchoolId).ToListAsync())

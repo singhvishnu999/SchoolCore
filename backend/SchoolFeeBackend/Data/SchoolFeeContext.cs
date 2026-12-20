@@ -5,8 +5,36 @@ namespace SchoolFeeBackend.Data;
 
 public class SchoolFeeContext : DbContext
 {
-    public SchoolFeeContext(DbContextOptions<SchoolFeeContext> options) : base(options)
+    /// <summary>A context with no tenant: the school filters hide every school-owned row (fail closed).</summary>
+    public SchoolFeeContext(DbContextOptions<SchoolFeeContext> options) : this(options, FixedTenantContext.None)
     {
+    }
+
+    /// <param name="tenant">Whose rows the global query filters let through (request-scoped <see cref="HttpTenantContext"/> in the app).</param>
+    public SchoolFeeContext(DbContextOptions<SchoolFeeContext> options, ITenantContext tenant) : base(options)
+    {
+        Tenant = tenant ?? throw new ArgumentNullException(nameof(tenant));
+    }
+
+    /// <summary>The tenant the global query filters and the automatic audit trail use.</summary>
+    public ITenantContext Tenant { get; }
+
+    /// <summary>Hints for the automatic audit trail (see <see cref="AuditSaveChangesInterceptor"/>).</summary>
+    public AuditHints Audit { get; } = new();
+
+    /// <summary>Audit rows staged by the interceptor for the SaveChanges in progress.</summary>
+    internal List<AuditLogEntry> PendingAuditEntries { get; } = new();
+
+    // Read by the global query filters on every query execution (EF Core parameterizes context members), so they follow
+    // the tenant live: the DbContext may be created before the request is authenticated (JWT token validation).
+    private bool FilterAllSchools => Tenant.IsAllSchools;
+
+    private string? FilterSchoolId => Tenant.IsAllSchools ? null : Tenant.SchoolId;
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        // Registered here rather than in AddDbContext so every context gets it, however it was constructed.
+        optionsBuilder.AddInterceptors(AuditSaveChangesInterceptor.Instance);
     }
 
     public DbSet<School> Schools => Set<School>();
@@ -142,5 +170,36 @@ public class SchoolFeeContext : DbContext
             .HasForeignKey(x => x.SchoolId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Payment>().HasIndex(x => new { x.SchoolId, x.ReceiptNo }).IsUnique();
+
+        ConfigureTenantFilters(builder);
+    }
+
+    /// <summary>
+    /// Tenant isolation as defence in depth: every school-owned entity is filtered to the current tenant's school (or all
+    /// schools for a SuperAdmin), so a query that forgets its manual TenantScope filter still cannot return another
+    /// school's rows. A null FilterSchoolId matches nothing (fail closed) - the explicit null check matters because EF
+    /// would otherwise translate "SchoolId == null" into "SchoolId IS NULL" and show school-less rows (SuperAdmin users).
+    /// Not filtered: ChargeTypes (shared by all schools) and RevokedTokens (global, keyed by token id).
+    /// Code that legitimately needs every row (startup seeding, login, uniqueness checks) uses IgnoreQueryFilters()
+    /// explicitly, with a comment saying why.
+    /// </summary>
+    private void ConfigureTenantFilters(ModelBuilder builder)
+    {
+        builder.Entity<School>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.Id == FilterSchoolId));
+        builder.Entity<ClassRoom>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<Student>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<TransportFee>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<FeeStructure>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<ChargeRule>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<StudentCharge>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<Payment>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        // Allocations carry no school of their own: visible only through a payment that is itself visible.
+        builder.Entity<PaymentAllocation>().HasQueryFilter(x => FilterAllSchools || Payments.Any(p => p.Id == x.PaymentId));
+        // Global entries (SuperAdmin logins, unknown-username login failures) have an empty school id: SuperAdmin only.
+        builder.Entity<AuditLogEntry>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<StudentDuplicateLog>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        builder.Entity<ReceiptCounter>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
+        // SuperAdmin accounts (no school) are visible to SuperAdmins only.
+        builder.Entity<AppUser>().HasQueryFilter(x => FilterAllSchools || (FilterSchoolId != null && x.SchoolId == FilterSchoolId));
     }
 }

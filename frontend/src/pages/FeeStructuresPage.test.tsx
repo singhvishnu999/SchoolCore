@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { feeStructuresApi, schoolsApi, studentsApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import { FeeStructuresPage } from './FeeStructuresPage'
+import { aFeeStructure } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -41,7 +42,7 @@ describe('FeeStructuresPage delete', () => {
   beforeEach(() => {
     authState.current = makeAuth(makeUser('Admin'))
     vi.mocked(studentsApi.classes).mockResolvedValue([{ id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 }])
-    vi.mocked(feeStructuresApi.list).mockResolvedValue([{ id: 'fs-1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 1200 }])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([aFeeStructure({ id: 'fs-1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 1200 })])
     vi.mocked(feeStructuresApi.delete).mockResolvedValue(undefined)
   })
 

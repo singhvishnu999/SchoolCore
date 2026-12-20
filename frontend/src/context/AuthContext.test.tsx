@@ -7,11 +7,13 @@ import { auth, studentsApi } from '@/api'
 import { clearAuthStorage } from '@/lib/authStorage'
 import { useTenantKey } from '@/lib/tenant'
 import { createTestQueryClient, deferred } from '@/test/utils'
+import { anAuthUser, aStudent } from '@/test/fixtures'
+import type { Student } from '@/types'
 import { AuthProvider, useAuth } from './AuthContext'
 
 vi.mock('@/api')
 
-const adminUser = { id: 'u1', username: 'admin.rps', role: 'Admin', schoolId: 'school-1', schoolName: 'Green Valley Academy' }
+const adminUser = anAuthUser({ id: 'u1', username: 'admin.rps', role: 'Admin', schoolId: 'school-1', schoolName: 'Green Valley Academy', currentAcademicYear: null })
 
 function Probe() {
   const { user, loading, login, logout, refreshUser, hasRole } = useAuth()
@@ -56,7 +58,7 @@ function renderAuth({ withStudents = false } = {}) {
 describe('AuthProvider', () => {
   beforeEach(() => {
     vi.mocked(auth.getCurrentUser).mockRejectedValue({ problem: { status: 401 } })
-    vi.mocked(auth.logout).mockResolvedValue(undefined)
+    vi.mocked(auth.logout).mockResolvedValue({ success: true })
   })
 
   it('hydrates the current user from /auth/me', async () => {
@@ -208,12 +210,12 @@ describe('AuthProvider', () => {
   })
 
   describe('cached data never crosses users or schools', () => {
-    const schoolAAdmin = { id: 'u-a', username: 'admin.a', role: 'Admin', schoolId: 'school-1', schoolName: 'School A' }
-    const schoolBAdmin = { id: 'u-b', username: 'admin.b', role: 'Admin', schoolId: 'school-2', schoolName: 'School B' }
+    const schoolAAdmin = anAuthUser({ id: 'u-a', username: 'admin.a', role: 'Admin', schoolId: 'school-1', schoolName: 'School A', currentAcademicYear: null })
+    const schoolBAdmin = anAuthUser({ id: 'u-b', username: 'admin.b', role: 'Admin', schoolId: 'school-2', schoolName: 'School B', currentAcademicYear: null })
 
     it('after logout and login as another school, the previous school data is gone and never shown', async () => {
       vi.mocked(auth.login).mockResolvedValueOnce({ user: schoolAAdmin }).mockResolvedValueOnce({ user: schoolBAdmin })
-      vi.mocked(studentsApi.list).mockResolvedValueOnce([{ name: 'School A Kid' }])
+      vi.mocked(studentsApi.list).mockResolvedValueOnce([aStudent({ name: 'School A Kid' })])
       const { queryClient } = renderAuth({ withStudents: true })
       const user = userEvent.setup()
       await screen.findByText('anonymous')
@@ -226,22 +228,22 @@ describe('AuthProvider', () => {
       // Nothing cached from School A survives the logout.
       expect(queryClient.getQueryCache().getAll().filter((q) => q.state.data !== undefined)).toHaveLength(0)
 
-      const schoolB = deferred<{ name: string }[]>()
+      const schoolB = deferred<Student[]>()
       vi.mocked(studentsApi.list).mockReturnValueOnce(schoolB.promise)
       await user.click(screen.getByRole('button', { name: 'login' }))
       await screen.findByText('user:admin.b')
       // While School B's request is pending nothing from School A is on screen.
       expect(screen.queryByText('School A Kid')).not.toBeInTheDocument()
 
-      await act(async () => schoolB.resolve([{ name: 'School B Kid' }]))
+      await act(async () => schoolB.resolve([aStudent({ name: 'School B Kid' })]))
       expect(await screen.findByText('School B Kid')).toBeInTheDocument()
       expect(screen.queryByText('School A Kid')).not.toBeInTheDocument()
     })
 
     it("a request still in flight at logout can't leak into the next user's screen", async () => {
       vi.mocked(auth.login).mockResolvedValueOnce({ user: schoolAAdmin }).mockResolvedValueOnce({ user: schoolBAdmin })
-      const slowSchoolA = deferred<{ name: string }[]>()
-      vi.mocked(studentsApi.list).mockReturnValueOnce(slowSchoolA.promise).mockResolvedValueOnce([{ name: 'School B Kid' }])
+      const slowSchoolA = deferred<Student[]>()
+      vi.mocked(studentsApi.list).mockReturnValueOnce(slowSchoolA.promise).mockResolvedValueOnce([aStudent({ name: 'School B Kid' })])
       renderAuth({ withStudents: true })
       const user = userEvent.setup()
       await screen.findByText('anonymous')
@@ -253,7 +255,7 @@ describe('AuthProvider', () => {
       expect(await screen.findByText('School B Kid')).toBeInTheDocument()
 
       // School A's slow response finally arrives: it belongs to School A's cache scope, not School B's.
-      await act(async () => slowSchoolA.resolve([{ name: 'School A Kid' }]))
+      await act(async () => slowSchoolA.resolve([aStudent({ name: 'School A Kid' })]))
       expect(screen.getByText('School B Kid')).toBeInTheDocument()
       expect(screen.queryByText('School A Kid')).not.toBeInTheDocument()
     })
@@ -262,7 +264,7 @@ describe('AuthProvider', () => {
       vi.mocked(auth.getCurrentUser)
         .mockResolvedValueOnce({ user: schoolAAdmin })
         .mockResolvedValueOnce({ user: { ...schoolAAdmin, schoolId: 'school-2', schoolName: 'School B' } })
-      vi.mocked(studentsApi.list).mockResolvedValueOnce([{ name: 'School A Kid' }]).mockResolvedValueOnce([{ name: 'School B Kid' }])
+      vi.mocked(studentsApi.list).mockResolvedValueOnce([aStudent({ name: 'School A Kid' })]).mockResolvedValueOnce([aStudent({ name: 'School B Kid' })])
       renderAuth({ withStudents: true })
       expect(await screen.findByText('School A Kid')).toBeInTheDocument()
 
@@ -285,7 +287,7 @@ describe('session expiry (401 mid-session)', () => {
       return <p data-testid="login-from">{(location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? 'none'}</p>
     }
     vi.mocked(auth.getCurrentUser).mockResolvedValue({ user: adminUser })
-    vi.mocked(auth.logout).mockResolvedValue(undefined)
+    vi.mocked(auth.logout).mockResolvedValue({ success: true })
     render(
       <QueryClientProvider client={createTestQueryClient()}>
         <AuthProvider>
