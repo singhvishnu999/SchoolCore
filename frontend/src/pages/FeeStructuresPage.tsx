@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
 import { studentsApi, feeStructuresApi, schoolsApi } from '@/api'
 import { LoadingBlock, EmptyState } from '@/components/common/States'
+import { useConfirm } from '@/components/common/ConfirmDialog'
 import { formatCurrency } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors'
 import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
@@ -10,6 +11,7 @@ import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
 export function FeeStructuresPage() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
+  const confirm = useConfirm()
   const [classId, setClassId] = useState('')
   const [monthlyTuitionFee, setMonthlyTuitionFee] = useState(0)
   const [notes, setNotes] = useState('')
@@ -254,7 +256,12 @@ export function FeeStructuresPage() {
                       }}>
                         Edit
                       </button>
-                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={() => deleteMutation.mutate(fee.id)}>
+                      <button type="button" className="text-sm text-ledger-rust hover:underline" onClick={async () => {
+                        // Without a fee structure no tuition is generated for the class: never delete on a stray click.
+                        if (await confirm(`Delete the fee structure for ${fee.className}? Tuition charges won't generate for this class until a new one is added.`)) {
+                          deleteMutation.mutate(fee.id)
+                        }
+                      }}>
                         Delete
                       </button>
                     </td>

@@ -28,6 +28,8 @@ public class TransportFeeService
             throw new ValidationException("Monthly fee cannot be negative.");
         }
 
+        await EnsureAreaIsUniqueAsync(schoolId, request.Area, excludeId: null);
+
         var fee = new TransportFee
         {
             SchoolId = schoolId,
@@ -53,10 +55,22 @@ public class TransportFeeService
             throw new ValidationException("Monthly fee cannot be negative.");
         }
 
+        await EnsureAreaIsUniqueAsync(fee.SchoolId, request.Area, excludeId: fee.Id);
+
         fee.Area = request.Area;
         fee.MonthlyFee = request.MonthlyFee;
         fee.Notes = request.Notes;
         await _db.SaveChangesAsync();
         return new TransportFeeDto(fee.Id, fee.SchoolId, fee.Area, fee.MonthlyFee, fee.Notes);
+    }
+
+    // Student transport charges look the fee up by exact area name; with two fees for one area the charge amount
+    // would depend on whichever row the database returned first (and there is no delete to undo the mistake).
+    private async Task EnsureAreaIsUniqueAsync(string schoolId, string area, string? excludeId)
+    {
+        if (await _db.TransportFees.AnyAsync(t => t.SchoolId == schoolId && t.Area == area && t.Id != excludeId))
+        {
+            throw new ValidationException("A transport fee already exists for this area.");
+        }
     }
 }

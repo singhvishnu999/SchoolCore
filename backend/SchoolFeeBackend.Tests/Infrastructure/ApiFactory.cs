@@ -120,15 +120,29 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         return client;
     }
 
+    /// <summary>
+    /// A DI scope for trusted test code (direct database access, calling services in-process): there is no HTTP request
+    /// and therefore no tenant, so the scope is pinned to all schools - otherwise SchoolFeeContext's fail-closed tenant
+    /// filters would hide every row.
+    /// </summary>
+    public IServiceScope CreateTrustedScope() => CreateTrustedScope(Services);
+
+    public static IServiceScope CreateTrustedScope(IServiceProvider services)
+    {
+        var scope = services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<HttpTenantContext>().UseFixed(FixedTenantContext.AllSchools);
+        return scope;
+    }
+
     public async Task WithDbAsync(Func<SchoolFeeContext, Task> action)
     {
-        using var scope = Services.CreateScope();
+        using var scope = CreateTrustedScope();
         await action(scope.ServiceProvider.GetRequiredService<SchoolFeeContext>());
     }
 
     public async Task<T> WithDbAsync<T>(Func<SchoolFeeContext, Task<T>> action)
     {
-        using var scope = Services.CreateScope();
+        using var scope = CreateTrustedScope();
         return await action(scope.ServiceProvider.GetRequiredService<SchoolFeeContext>());
     }
 

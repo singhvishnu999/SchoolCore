@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SchoolFeeBackend.Application.Services;
 using SchoolFeeBackend.Entities;
 
@@ -5,20 +6,31 @@ namespace SchoolFeeBackend.Data;
 
 public static class SeedData
 {
-    public static void Initialize(SchoolFeeContext context)
+    /// <param name="clock">Business clock (IST); defaults to the system clock. The demo data is dated relative to it.</param>
+    public static void Initialize(SchoolFeeContext context, SchoolClock? clock = null)
     {
-        if (context.Schools.Any())
+        // Demo data is not a user action: it was never audited, and the automatic audit trail must not log it either.
+        using var noAudit = context.Audit.Suppress();
+
+        // Startup has no signed-in user, so the tenant filter would hide every school: "is the database empty?" must see all.
+        if (context.Schools.IgnoreQueryFilters().Any())
         {
             EnsureDefaultUsers(context);
             return;
         }
 
-        var seedAcademicYear = GetAcademicYearText(SchoolClock.System.Today, 4);
+        var today = (clock ?? SchoolClock.System).Today;
+        var seedAcademicYear = GetAcademicYearText(today, 4);
+        // Demo charges/payments are placed in the first months of the seeded academic year (they were hard-coded to
+        // April-July 2026, so a database seeded from April 2027 on had charges outside the year they were labelled with).
+        var seedAcademicStart = GetAcademicYearStartDate(today, 4);
+        DateOnly SeedDate(int monthOffset, int day) => seedAcademicStart.AddMonths(monthOffset).AddDays(day - 1);
 
         var school = new School
         {
             Id = "sch-rohtas",
             Name = "Rohtas Public School",
+            ReceiptPrefix = "RPS",
             Address = "Moresarai, Sasaram, Rohtas",
             AcademicYearStartMonth = 4,
             CurrentAcademicYear = seedAcademicYear,
@@ -100,20 +112,20 @@ public static class SeedData
                 Name = $"{Pick(firstNames, rand)} {Pick(lastNames, rand)}",
                 ClassId = cls.Id,
                 ClassName = cls.Name,
-                Dob = "2019-06-15",
+                Dob = new DateOnly(2019, 6, 15),
                 FatherName = $"{Pick(lastNames, rand)} {Pick(lastNames, rand)}",
                 Gender = rand.NextDouble() > 0.5 ? "Male" : "Female",
                 Village = Pick(villages, rand),
                 ContactNo = $"9{rand.Next(100000000, 1000000000):D9}",
                 TransportOpted = transportOpted,
-                AdmissionDate = "2025-04-01",
+                AdmissionDate = seedAcademicStart.AddYears(-1),
                 Status = "Active",
             });
         }
 
         var studentCharges = new List<StudentCharge>();
         var chargeSeq = 1;
-        var monthsSoFar = new[] { "2026-04", "2026-05", "2026-06", "2026-07" };
+        var monthsSoFar = Enumerable.Range(0, 4).Select(offset => SeedDate(offset, 1)).ToArray();
 
         foreach (var student in students)
         {
@@ -126,9 +138,9 @@ public static class SeedData
                     StudentId = student.Id,
                     ChargeTypeId = "ct-tuition",
                     ChargeTypeName = "Tuition",
-                    Description = $"Tuition — {ym}",
+                    Description = $"Tuition — {IsoDate.MonthKey(ym)}",
                     Amount = tuitionByClass[student.ClassId],
-                    DueDate = $"{ym}-05",
+                    DueDate = ym.AddDays(4),
                     AcademicYear = seedAcademicYear,
                     Status = "Active",
                 });
@@ -142,9 +154,9 @@ public static class SeedData
                         StudentId = student.Id,
                         ChargeTypeId = "ct-transport",
                         ChargeTypeName = "Transport",
-                        Description = $"Transport — {ym}",
+                        Description = $"Transport — {IsoDate.MonthKey(ym)}",
                         Amount = 400,
-                        DueDate = $"{ym}-05",
+                        DueDate = ym.AddDays(4),
                         AcademicYear = seedAcademicYear,
                         Status = "Active",
                     });
@@ -162,7 +174,7 @@ public static class SeedData
                     ChargeTypeName = "Books",
                     Description = "Book set",
                     Amount = 1200,
-                    DueDate = "2026-05-10",
+                    DueDate = SeedDate(1, 10),
                     AcademicYear = seedAcademicYear,
                     Status = "Active",
                 });
@@ -219,8 +231,9 @@ public static class SeedData
                 StudentName = student.Name,
                 AdmissionNo = student.AdmissionNo,
                 ClassName = student.ClassName,
-                ReceiptNo = $"RPS-{receiptSeq.ToString().PadLeft(5, '0')}",
-                PaymentDate = "2026-07-10",
+                ReceiptNo = PaymentService.FormatReceiptNo(school.ReceiptPrefix, receiptSeq),
+                // Never in the future (early in a new academic year the fourth month has not come yet).
+                PaymentDate = SeedDate(3, 10) <= today ? SeedDate(3, 10) : today,
                 AmountReceived = amountToAllocate,
                 ConcessionGiven = rand.NextDouble() > 0.85 ? 200 : 0,
                 Mode = Pick(new[] { "Cash", "UPI", "Cheque", "Bank Transfer" }, rand),
@@ -236,13 +249,17 @@ public static class SeedData
 
         context.Schools.Add(school);
         context.ClassRooms.AddRange(classes);
-        context.ChargeTypes.AddRange(chargeTypes);
+        // The built-in types may already exist (EnsureBuiltInChargeTypes runs on every startup).
+        var existingChargeTypeIds = context.ChargeTypes.Select(t => t.Id).ToHashSet();
+        context.ChargeTypes.AddRange(chargeTypes.Where(t => !existingChargeTypeIds.Contains(t.Id)));
         context.ChargeRules.AddRange(chargeRules);
         context.TransportFees.AddRange(transportFees);
         context.FeeStructures.AddRange(feeStructures.Where(f => classes.Any(c => c.Id == f.ClassId)));
         context.Students.AddRange(students);
         context.StudentCharges.AddRange(studentCharges);
         context.Payments.AddRange(payments);
+        // The school's receipt sequence continues after the seeded receipts.
+        context.ReceiptCounters.Add(new ReceiptCounter { SchoolId = school.Id, LastNumber = receiptSeq - 1 });
 
         // Allocations are inserted through Payment.Allocations. EnsureDefaultUsers saves, so re-adding them here
         // (context.PaymentAllocations.AddRange) marked the saved rows as new again and seeding a fresh database
@@ -254,10 +271,14 @@ public static class SeedData
 
     public static void EnsureDefaultUsers(SchoolFeeContext context)
     {
+        // Seeded accounts were never audited (no acting user); keep it that way.
+        using var noAudit = context.Audit.Suppress();
+
         // Bootstrap accounts are only created for an empty user table. Existing accounts are never touched:
         // previously every startup reset these users' passwords to the well-known defaults below, re-activated
         // them and reassigned their role/school, undoing password changes and deactivations.
-        if (context.AppUsers.Any())
+        // Startup has no signed-in user: the tenant filter would hide every account, so check the whole table.
+        if (context.AppUsers.IgnoreQueryFilters().Any())
         {
             return;
         }
@@ -265,7 +286,7 @@ public static class SeedData
         // On a fresh database the seeded school is only tracked (not yet saved) when this runs, so check Local first;
         // querying the database alone would leave the school-scoped accounts without a school.
         var defaultSchoolId = context.Schools.Local.FirstOrDefault()?.Id
-            ?? context.Schools.OrderBy(s => s.Id).Select(s => s.Id).FirstOrDefault();
+            ?? context.Schools.IgnoreQueryFilters().OrderBy(s => s.Id).Select(s => s.Id).FirstOrDefault();
 
         var passwordService = new PasswordService();
         var defaultUsers = new List<(string Username, string Role, string? SchoolId, string Password, bool Active)>
@@ -298,6 +319,58 @@ public static class SeedData
     }
 
     /// <summary>
+    /// Every environment, on every startup: creates the built-in charge types (<see cref="BuiltInChargeTypes"/>: tuition,
+    /// transport, admission) that are missing, by their fixed ids. Charge generation writes charges with these ids, and
+    /// the charge pickers list the ChargeTypes table, so a production database (which never runs the demo seed) needs them
+    /// too. Idempotent; existing rows are never changed. A built-in whose name is already taken by another (user-created)
+    /// type is skipped with a warning rather than creating two types with one name.
+    /// </summary>
+    /// <returns>The ids of the types created.</returns>
+    public static IReadOnlyList<string> EnsureBuiltInChargeTypes(SchoolFeeContext context, ILogger? logger = null)
+    {
+        var existing = context.ChargeTypes.Select(t => new { t.Id, t.Name }).ToList();
+        var created = new List<string>();
+        foreach (var builtIn in BuiltInChargeTypes.All)
+        {
+            if (existing.Any(t => t.Id == builtIn.Id))
+            {
+                continue;
+            }
+
+            var sameName = existing.FirstOrDefault(t => string.Equals(t.Name.Trim(), builtIn.Name, StringComparison.OrdinalIgnoreCase));
+            if (sameName is not null)
+            {
+                logger?.LogWarning(
+                    "Built-in charge type '{BuiltInId}' was not created: the name '{Name}' is already used by charge type '{ExistingId}'.",
+                    builtIn.Id, builtIn.Name, sameName.Id);
+                continue;
+            }
+
+            // New instances: BuiltInChargeTypes.All is shared and must never be tracked by a context.
+            context.ChargeTypes.Add(new ChargeType { Id = builtIn.Id, Name = builtIn.Name, IsRecurringMonthly = builtIn.IsRecurringMonthly });
+            created.Add(builtIn.Id);
+        }
+
+        if (created.Count > 0)
+        {
+            try
+            {
+                context.SaveChanges();
+            }
+            catch (DbUpdateException) when (created.All(id => context.ChargeTypes.AsNoTracking().Any(t => t.Id == id)))
+            {
+                // Another instance starting at the same time created them first.
+                context.ChangeTracker.Clear();
+                return Array.Empty<string>();
+            }
+
+            logger?.LogInformation("Created built-in charge types: {Ids}.", string.Join(", ", created));
+        }
+
+        return created;
+    }
+
+    /// <summary>
     /// Non-Development bootstrap: creates a single SuperAdmin from configuration (Bootstrap:SuperAdminUsername /
     /// Bootstrap:SuperAdminPassword, e.g. env vars Bootstrap__SuperAdminUsername / Bootstrap__SuperAdminPassword)
     /// only when there are no users at all. Never creates demo data or well-known credentials, and never throws for
@@ -305,7 +378,8 @@ public static class SeedData
     /// </summary>
     public static void EnsureBootstrapSuperAdmin(SchoolFeeContext context, IConfiguration configuration, PasswordService passwordService, ILogger logger)
     {
-        if (context.AppUsers.Any())
+        // Startup has no signed-in user: the tenant filter would hide every account, so check the whole table.
+        if (context.AppUsers.IgnoreQueryFilters().Any())
         {
             return;
         }
@@ -335,6 +409,8 @@ public static class SeedData
             return;
         }
 
+        // Not audited, as before: there is no acting user at startup (the warning below records it in the logs).
+        using var noAudit = context.Audit.Suppress();
         context.AppUsers.Add(new AppUser
         {
             Id = Guid.NewGuid().ToString(),
@@ -352,15 +428,15 @@ public static class SeedData
             username);
     }
 
-    private static DateTime GetAcademicYearStartDate(DateTime now, int startMonth)
+    private static DateOnly GetAcademicYearStartDate(DateOnly today, int startMonth)
     {
-        var year = now.Month < startMonth ? now.Year - 1 : now.Year;
-        return new DateTime(year, startMonth, 1);
+        var year = today.Month < startMonth ? today.Year - 1 : today.Year;
+        return new DateOnly(year, startMonth, 1);
     }
 
-    private static string GetAcademicYearText(DateTime now, int startMonth)
+    private static string GetAcademicYearText(DateOnly today, int startMonth)
     {
-        var academicStart = GetAcademicYearStartDate(now, startMonth);
-        return $"{academicStart:yyyy}-{academicStart.AddYears(1):yy}";
+        var academicStart = GetAcademicYearStartDate(today, startMonth);
+        return $"{academicStart.Year.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{(academicStart.Year + 1) % 100:00}";
     }
 }

@@ -8,7 +8,8 @@ public class Student
     public string Name { get; set; } = default!;
     public string ClassId { get; set; } = default!;
     public string ClassName { get; set; } = default!;
-    public string? Dob { get; set; }
+    // Calendar dates (PostgreSQL date), "yyyy-MM-dd" in the API.
+    public DateOnly? Dob { get; set; }
     public string? FatherName { get; set; }
     public string? MotherName { get; set; }
     public string? Gender { get; set; }
@@ -23,6 +24,6 @@ public class Student
     public bool BirthCertificateSubmitted { get; set; }
     public bool AadhaarSubmitted { get; set; }
     public string? Remarks { get; set; }
-    public string? AdmissionDate { get; set; }
+    public DateOnly? AdmissionDate { get; set; }
     public string Status { get; set; } = "Active";
 }

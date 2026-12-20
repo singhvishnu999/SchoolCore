@@ -5,6 +5,7 @@ import { feeStructuresApi, schoolsApi, studentsApi, transportFeesApi } from '@/a
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { Role } from '@/types'
 import { STUDENTS_PAGE_SIZE, StudentsPage } from './StudentsPage'
+import { aSchool } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -37,8 +38,8 @@ describe('StudentsPage server paging', () => {
       { id: 'c2', schoolId: 'school-2', name: 'Class 2', sortOrder: 2 },
     ])
     vi.mocked(schoolsApi.list).mockResolvedValue([
-      { id: 'school-1', name: 'Green Valley Academy' },
-      { id: 'school-2', name: 'Rohtas Public School' },
+      aSchool({ id: 'school-1', name: 'Green Valley Academy' }),
+      aSchool({ id: 'school-2', name: 'Rohtas Public School' }),
     ])
     vi.mocked(transportFeesApi.list).mockResolvedValue([])
     vi.mocked(feeStructuresApi.list).mockResolvedValue([])
@@ -50,6 +51,31 @@ describe('StudentsPage server paging', () => {
     expect(lastParams()).toEqual({ search: undefined, classId: undefined, status: undefined, schoolId: undefined, page: 1, pageSize: STUDENTS_PAGE_SIZE })
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
     expect(studentsApi.list).not.toHaveBeenCalled()
+  })
+
+  it('links each name to the student profile and "View ledger" to its Fees tab', async () => {
+    renderPage('Staff')
+    expect(await screen.findByRole('link', { name: 'Student 1' })).toHaveAttribute('href', '/students/s1')
+    expect(screen.getAllByRole('link', { name: /View ledger/ })[0]).toHaveAttribute('href', '/students/s1?tab=fees')
+  })
+
+  it('refuses a date of birth in the future before calling the API', async () => {
+    renderPage('Admin')
+    const user = userEvent.setup()
+    await screen.findByText('Student 1')
+    await user.click(screen.getByRole('button', { name: '+ Add Student' }))
+    const dob = screen.getByText('Date of Birth').nextElementSibling as HTMLInputElement
+    expect(dob).toHaveAttribute('type', 'date')
+    await user.type(dob, '2999-01-01')
+    const admissionNo = screen.getByText('Admission Number').nextElementSibling as HTMLInputElement
+    await user.clear(admissionNo)
+    await user.type(admissionNo, '5')
+    await user.type(screen.getByText('Student Name').nextElementSibling as HTMLInputElement, 'Future Kid')
+    await user.selectOptions(screen.getByText('Class', { selector: 'label' }).nextElementSibling as HTMLSelectElement, 'c1')
+    await user.click(screen.getByRole('button', { name: 'Create Student' }))
+
+    expect(await screen.findByText('Date of birth cannot be in the future.')).toBeInTheDocument()
+    expect(studentsApi.create).not.toHaveBeenCalled()
   })
 
   it('pages with Next / Previous', async () => {
@@ -124,5 +150,28 @@ describe('StudentsPage server paging', () => {
 
     expect(await screen.findByText('Student has payments and cannot be deleted.')).toBeInTheDocument()
     expect(screen.queryByText('Student deleted successfully.')).not.toBeInTheDocument()
+  })
+})
+
+describe('StudentsPage cache refresh', () => {
+  beforeEach(() => {
+    vi.mocked(studentsApi.listPaged).mockImplementation(async (params) => pageResult(params.page, 1))
+    vi.mocked(studentsApi.classes).mockResolvedValue([])
+    vi.mocked(transportFeesApi.list).mockResolvedValue([])
+    vi.mocked(feeStructuresApi.list).mockResolvedValue([])
+    vi.mocked(studentsApi.delete).mockResolvedValue({ message: 'Student deleted successfully.' })
+  })
+
+  it('deleting a student also refreshes the dashboards (counts and totals)', async () => {
+    const { queryClient } = renderPage('Admin')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const user = userEvent.setup()
+    await screen.findByText('Student 1')
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] }))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['students'] })
   })
 })

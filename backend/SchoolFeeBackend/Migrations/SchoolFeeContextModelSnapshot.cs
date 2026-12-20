@@ -103,6 +103,8 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("RecordId", "TableName");
+
                     b.ToTable("AuditLogEntries");
                 });
 
@@ -116,7 +118,8 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnType("text");
 
                     b.Property<decimal>("Amount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("ChargeTypeId")
                         .IsRequired()
@@ -203,7 +206,8 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnType("text");
 
                     b.Property<decimal>("MonthlyTuitionFee")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("Notes")
                         .HasColumnType("text");
@@ -226,22 +230,23 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnType("integer");
 
                     b.Property<decimal>("AmountReceived")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("ClassName")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<decimal>("ConcessionGiven")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("Mode")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("PaymentDate")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.Property<DateOnly>("PaymentDate")
+                        .HasColumnType("date");
 
                     b.Property<string>("ReceiptNo")
                         .IsRequired()
@@ -274,6 +279,9 @@ namespace SchoolFeeBackend.Migrations
 
                     b.HasIndex("StudentId");
 
+                    b.HasIndex("SchoolId", "ReceiptNo")
+                        .IsUnique();
+
                     b.ToTable("Payments");
                 });
 
@@ -283,7 +291,8 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnType("text");
 
                     b.Property<decimal>("AmountApplied")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("ChargeTypeName")
                         .IsRequired()
@@ -304,6 +313,19 @@ namespace SchoolFeeBackend.Migrations
                     b.HasIndex("StudentChargeId");
 
                     b.ToTable("PaymentAllocations");
+                });
+
+            modelBuilder.Entity("SchoolFeeBackend.Entities.ReceiptCounter", b =>
+                {
+                    b.Property<string>("SchoolId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("LastNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SchoolId");
+
+                    b.ToTable("ReceiptCounters");
                 });
 
             modelBuilder.Entity("SchoolFeeBackend.Entities.RevokedToken", b =>
@@ -358,13 +380,23 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("PrincipalPhone")
                         .HasColumnType("text");
 
+                    b.Property<string>("ReceiptPrefix")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.HasKey("Id");
 
-                    b.ToTable("Schools");
+                    b.HasIndex("ReceiptPrefix")
+                        .IsUnique();
+
+                    b.ToTable("Schools", t =>
+                        {
+                            t.HasCheckConstraint("CK_Schools_ReceiptPrefix", "\"ReceiptPrefix\" ~ '^[A-Z0-9]{2,6}$'");
+                        });
                 });
 
             modelBuilder.Entity("SchoolFeeBackend.Entities.Student", b =>
@@ -378,11 +410,12 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("Address")
                         .HasColumnType("text");
 
-                    b.Property<string>("AdmissionDate")
-                        .HasColumnType("text");
+                    b.Property<DateOnly?>("AdmissionDate")
+                        .HasColumnType("date");
 
                     b.Property<decimal?>("AdmissionFee")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<int>("AdmissionNo")
                         .HasColumnType("integer");
@@ -401,8 +434,8 @@ namespace SchoolFeeBackend.Migrations
                     b.Property<string>("ContactNo")
                         .HasColumnType("text");
 
-                    b.Property<string>("Dob")
-                        .HasColumnType("text");
+                    b.Property<DateOnly?>("Dob")
+                        .HasColumnType("date");
 
                     b.Property<string>("FatherName")
                         .HasColumnType("text");
@@ -462,7 +495,8 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnName("academicyear");
 
                     b.Property<decimal>("Amount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("ChargeTypeId")
                         .IsRequired()
@@ -472,17 +506,16 @@ namespace SchoolFeeBackend.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("Date")
-                        .HasColumnType("text")
+                    b.Property<DateOnly?>("Date")
+                        .HasColumnType("date")
                         .HasColumnName("date");
 
                     b.Property<string>("Description")
                         .HasColumnType("text")
                         .HasColumnName("description");
 
-                    b.Property<string>("DueDate")
-                        .IsRequired()
-                        .HasColumnType("text")
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date")
                         .HasColumnName("duedate");
 
                     b.Property<string>("Remarks")
@@ -555,7 +588,8 @@ namespace SchoolFeeBackend.Migrations
                         .HasColumnType("text");
 
                     b.Property<decimal>("MonthlyFee")
-                        .HasColumnType("numeric");
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<string>("Notes")
                         .HasColumnType("text");
@@ -581,6 +615,15 @@ namespace SchoolFeeBackend.Migrations
                         .WithMany()
                         .HasForeignKey("StudentChargeId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SchoolFeeBackend.Entities.ReceiptCounter", b =>
+                {
+                    b.HasOne("SchoolFeeBackend.Entities.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

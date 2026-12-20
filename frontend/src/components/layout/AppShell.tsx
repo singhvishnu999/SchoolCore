@@ -6,6 +6,7 @@ import { Topbar } from './Topbar'
 const titleByPath: Record<string, string> = {
   '/': 'Executive Dashboard',
   '/students': 'Student Directory',
+  '/students/import': 'Import Students',
   '/transport-fees': 'Transport Fees',
   '/fee-structures': 'Fee Structures',
   '/collect-fee': 'Collect Fee',
@@ -21,6 +22,7 @@ function resolveTitle(pathname: string): string {
   if (titleByPath[pathname]) return titleByPath[pathname]
   if (pathname.startsWith('/students/')) return 'Student Ledger'
   if (pathname.startsWith('/receipts/')) return 'Receipt'
+  if (pathname === '/schools/new' || /^\/schools\/[^/]+\/setup$/.test(pathname)) return 'School Setup'
   return 'Rohtas ERP'
 }
 

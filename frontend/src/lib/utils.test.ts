@@ -47,6 +47,24 @@ describe('formatDate', () => {
     // Separator differs between ICU versions ('15 Apr 2026' vs '15-Apr-2026').
     expect(formatDate('2026-04-15T12:00:00')).toMatch(/^15[ -]Apr[ -]2026$/)
   })
+
+  describe('in a browser outside India', () => {
+    const originalTz = process.env.TZ
+    afterEach(() => {
+      process.env.TZ = originalTz
+    })
+
+    it('never shifts a YYYY-MM-DD business date to the previous day', () => {
+      process.env.TZ = 'America/New_York'
+      expect(formatDate('2026-04-15')).toMatch(/^15[ -]Apr[ -]2026$/)
+    })
+
+    it('shows a UTC timestamp as its date in India (IST)', () => {
+      process.env.TZ = 'UTC'
+      // 20:00 UTC on the 14th is 01:30 IST on the 15th.
+      expect(formatDate('2026-04-14T20:00:00.0000000Z')).toMatch(/^15[ -]Apr[ -]2026$/)
+    })
+  })
 })
 
 describe('formatMonth', () => {

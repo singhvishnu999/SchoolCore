@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
-import { schoolsApi, studentsApi } from '@/api'
+import { feeStructuresApi, schoolsApi, studentsApi, usersApi } from '@/api'
 import { RoleGuard } from '@/components/common/Guards'
 import { LoadingBlock, EmptyState } from '@/components/common/States'
 import { useConfirm } from '@/components/common/ConfirmDialog'
 import { getErrorMessage } from '@/lib/errors'
 import { isSuperAdmin, schoolIdForRequest, useTenantKey } from '@/lib/tenant'
-import type { School } from '@/types'
+import { setupStatusFor } from '@/lib/schoolSetup'
+import type { AppUser, FeeStructure, School } from '@/types'
 
 /**
  * SuperAdmin: every school (add / edit / delete) and the classes of any school.
@@ -39,11 +41,18 @@ function SchoolsContent() {
   const [academicYearStartMonth, setAcademicYearStartMonth] = useState(4)
   const [currentAcademicYear, setCurrentAcademicYear] = useState('')
   const [status, setStatus] = useState<'Active' | 'Suspended'>('Active')
+  const [receiptPrefix, setReceiptPrefix] = useState('')
 
   const { data: allSchools, isLoading } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list })
   // The API returns only the Admin's own school; never render another one even if it didn't.
   const schools = superAdmin ? allSchools : allSchools?.filter((school) => !!user?.schoolId && school.id === user.schoolId)
   const { data: classes } = useQuery({ queryKey: ['classes', tenantKey], queryFn: studentsApi.classes })
+  // SuperAdmin: which schools still need setting up (no classes, a class without fee structure, or no Admin).
+  const { data: feeStructures } = useQuery({ queryKey: ['fee-structures', tenantKey], queryFn: feeStructuresApi.list, enabled: superAdmin })
+  const { data: users } = useQuery({ queryKey: ['users', tenantKey], queryFn: usersApi.list, enabled: superAdmin })
+  const setupStatusKnown = superAdmin && Array.isArray(classes) && Array.isArray(feeStructures) && Array.isArray(users)
+  const setupIncomplete = (schoolId: string) =>
+    setupStatusKnown && !setupStatusFor(schoolId, { classes, feeStructures: feeStructures as FeeStructure[], users: users as AppUser[] }).complete
   const confirm = useConfirm()
 
   const formState = useMemo(
@@ -76,6 +85,7 @@ function SchoolsContent() {
     setAcademicYearStartMonth(4)
     setCurrentAcademicYear('')
     setStatus('Active')
+    setReceiptPrefix('')
   }
 
   const createMutation = useMutation({
@@ -91,6 +101,8 @@ function SchoolsContent() {
       academicYearStartMonth,
       currentAcademicYear,
       status,
+      // Blank: the server uses the school's initials.
+      receiptPrefix: receiptPrefix.trim() || undefined,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['schools'] })
@@ -114,6 +126,8 @@ function SchoolsContent() {
         academicYearStartMonth,
         currentAcademicYear,
         status,
+        // Only a SuperAdmin changes the receipt prefix; an Admin's update leaves it out (unchanged).
+        receiptPrefix: superAdmin ? receiptPrefix.trim() || undefined : undefined,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['schools'] })
@@ -137,7 +151,9 @@ function SchoolsContent() {
     setEmail(school.email ?? '')
     setAcademicYearStartMonth(school.academicYearStartMonth)
     setCurrentAcademicYear(school.currentAcademicYear)
-    setStatus(school.status)
+    // Free text for the API; this form only offers Active / Suspended.
+    setStatus(school.status === 'Suspended' ? 'Suspended' : 'Active')
+    setReceiptPrefix(school.receiptPrefix ?? '')
   }
 
   const [className, setClassName] = useState('')
@@ -198,8 +214,8 @@ function SchoolsContent() {
   const deleteSchoolMutation = useMutation({
     mutationFn: (id: string) => schoolsApi.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['schools'] })
-      queryClient.invalidateQueries({ queryKey: ['classes'] })
+      // The school's students, charges, payments, users, fees and rules are gone too: refresh every cached list.
+      queryClient.invalidateQueries()
       setSchoolMessage('School deleted successfully.')
     },
     onError: (err: unknown) => {
@@ -281,10 +297,19 @@ function SchoolsContent() {
   return (
     <div className="space-y-4">
       <div className="card p-5">
-        <p className="font-display text-lg font-semibold text-ledger-ink">{superAdmin ? 'Schools' : 'My School'}</p>
-        <p className="text-sm text-ledger-muted mt-1">
-          {superAdmin ? 'Configure school profiles, academic years, and active status.' : "View and update your school's profile, academic year, and classes."}
-        </p>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="flex-1 min-w-0">
+            <p className="font-display text-lg font-semibold text-ledger-ink">{superAdmin ? 'Schools' : 'My School'}</p>
+            <p className="text-sm text-ledger-muted mt-1">
+              {superAdmin ? 'Configure school profiles, academic years, and active status.' : "View and update your school's profile, academic year, and classes."}
+            </p>
+          </div>
+          {superAdmin ? (
+            <Link to="/schools/new" className="btn-gold">
+              Set up new school
+            </Link>
+          ) : null}
+        </div>
         {schoolMessage ? <p role="status" className="mt-2 text-sm text-ledger-muted">{schoolMessage}</p> : null}
       </div>
 
@@ -346,6 +371,26 @@ function SchoolsContent() {
               <p className="text-sm text-ledger-ink">{status}</p>
             </div>
           )}
+          {superAdmin ? (
+            <div>
+              <label htmlFor="school-receipt-prefix" className="field-label">Receipt Prefix</label>
+              <input
+                id="school-receipt-prefix"
+                className="field-input"
+                value={receiptPrefix}
+                maxLength={6}
+                onChange={(e) => setReceiptPrefix(e.target.value.toUpperCase())}
+                placeholder={editingId ? 'e.g. RPS' : 'Blank: initials of the name'}
+              />
+              <p className="mt-1 text-xs text-ledger-muted">2–6 letters or digits, unique per school. Receipts are numbered {receiptPrefix.trim() || 'PREFIX'}-00001, -00002, …</p>
+            </div>
+          ) : (
+            <div>
+              {/* Receipt numbering is set by a SuperAdmin; the Admin's update leaves it unchanged. */}
+              <span className="field-label">Receipt Prefix</span>
+              <p className="text-sm text-ledger-ink" data-testid="receipt-prefix-readonly">{receiptPrefix || '—'}</p>
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <button type="submit" disabled={!name || isSaving || (!editingId && !superAdmin)} className="btn-gold">
               {isSaving ? 'Saving…' : editingId ? 'Update School' : 'Add School'}
@@ -373,6 +418,7 @@ function SchoolsContent() {
                   <th>Principal</th>
                   <th>Start Month</th>
                   <th>Academic Year</th>
+                  <th>Receipt Prefix</th>
                   <th>Status</th>
                   <th></th>
                 </tr>
@@ -387,9 +433,15 @@ function SchoolsContent() {
                       <td>{school.principalName ?? '—'}</td>
                       <td>{school.academicYearStartMonth}</td>
                       <td>{school.currentAcademicYear}</td>
+                      <td>{school.receiptPrefix ?? '—'}</td>
                       <td>{school.status}</td>
                       <td className="text-right">
                         <div className="flex justify-end gap-3">
+                          {superAdmin && setupIncomplete(school.id) ? (
+                            <Link to={`/schools/${school.id}/setup`} className="text-sm font-semibold text-ledger-goldDark hover:underline" aria-label={`Continue setup of ${school.name}`}>
+                              Continue setup
+                            </Link>
+                          ) : null}
                           {canEdit ? (
                             <button type="button" className="text-sm font-semibold text-ledger-goldDark hover:underline" onClick={() => startEdit(school)}>
                               Edit

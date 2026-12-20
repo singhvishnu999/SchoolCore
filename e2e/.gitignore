@@ -1,0 +1,6 @@
+node_modules/
+/.auth/
+/.backend-build/
+/test-results/
+/playwright-report/
+/blob-report/

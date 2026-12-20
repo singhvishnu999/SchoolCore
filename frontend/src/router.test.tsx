@@ -39,7 +39,7 @@ beforeAll(async () => {
     import('@/pages/LoginPage'), import('@/pages/DashboardPage'), import('@/pages/StudentsPage'), import('@/pages/ImportStudentsPage'),
     import('@/pages/StudentLedgerPage'), import('@/pages/CollectFeePage'), import('@/pages/ReceiptPage'), import('@/pages/DefaultersPage'),
     import('@/pages/ConcessionsPage'), import('@/pages/ChargeRulesPage'), import('@/pages/TransportFeesPage'), import('@/pages/FeeStructuresPage'),
-    import('@/pages/AuditLogPage'), import('@/pages/ExtraChargesPage'), import('@/pages/SchoolsPage'), import('@/pages/UsersPage'),
+    import('@/pages/AuditLogPage'), import('@/pages/ExtraChargesPage'), import('@/pages/SchoolsPage'), import('@/pages/UsersPage'), import('@/pages/SchoolSetupWizardPage'),
   ])
 }, 30_000)
 
@@ -77,6 +77,20 @@ const adminOnlyRoutes = [
 ]
 
 describe('route access control', () => {
+  describe.each(['/schools/new', '/schools/school-1/setup'])('%s (setup wizard, SuperAdmin only)', (path) => {
+    it.each<Role>(['Admin', 'Staff'])('blocks %s', async (role) => {
+      renderAt(path, role)
+      expect(await screen.findByText(RESTRICTED)).toBeInTheDocument()
+    })
+
+    it('allows SuperAdmin', async () => {
+      renderAt(path, 'SuperAdmin')
+      await settle()
+      expect(screen.queryByText(RESTRICTED)).not.toBeInTheDocument()
+      expect(screen.getByRole('banner')).toHaveTextContent('School Setup')
+    })
+  })
+
   describe.each(adminOnlyRoutes)('%s', (path) => {
     it('blocks Staff', async () => {
       renderAt(path, 'Staff')

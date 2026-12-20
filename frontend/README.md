@@ -38,14 +38,14 @@ Open the printed local URL. The frontend now requires the backend to be availabl
 
 ```
 src/
-  api/            Real backend API client (client.ts)
+  api/            Real backend API client (client.ts), generated contract (schema.d.ts, contract.ts)
                   index.ts is the single facade every page imports from
   components/
     layout/       Sidebar, Topbar, AppShell
     common/       StatCard, StampBadge, Guards, loading/empty states
   context/        AuthContext (login/logout/role checks)
   pages/          One file per screen, matches the routes in router.tsx
-  types/          TS interfaces mirroring the Postgres schema 1:1
+  types/          Domain type names, aliases of the generated API types
   lib/            formatting utils, TanStack Query client
 ```
 
@@ -54,6 +54,28 @@ src/
 1. Set `VITE_API_BASE_URL` to your API's base URL in `.env`.
 2. Start the ASP.NET backend from `backend/SchoolFeeBackend`.
 3. Run the frontend with `npm run dev`.
+
+## API contract (generated types)
+
+The frontend's API types are generated from the backend's OpenAPI document, so they cannot drift from what the API
+really sends:
+
+- `openapi.json` — the OpenAPI document, produced from `backend/SchoolFeeBackend` (Swashbuckle, build-time generation:
+  no database or running server needed). Endpoint metadata (`.WithName`, `.Produces...`) lives in `Endpoints/*.cs`;
+  generation options in `Infrastructure/OpenApiSetup.cs`.
+- `src/api/schema.d.ts` — TypeScript types generated from it with `openapi-typescript`.
+- `src/api/contract.ts` — `callApi(method, path, { path, query, body })`, typed against those paths, on top of the shared
+  axios client in `src/api/client.ts`; `src/types/index.ts` re-exports the schemas under the names the pages use.
+
+After changing a backend endpoint or DTO, regenerate and commit both files (needs the .NET 9 SDK):
+
+```bash
+npm run generate:api                 # build the backend, write openapi.json and src/api/schema.d.ts
+npm run generate:api -- --types-only # only regenerate src/api/schema.d.ts from openapi.json
+```
+
+CI runs `npm run generate:api` and fails if `openapi.json` or `src/api/schema.d.ts` differ from what is committed.
+Never edit them by hand.
 
 ## Backend server
 

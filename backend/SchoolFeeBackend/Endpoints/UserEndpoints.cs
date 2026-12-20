@@ -11,13 +11,19 @@ public static class UserEndpoints
 {
     public static WebApplication MapUserEndpoints(this WebApplication app)
     {
-        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
+        // Every route needs Admin or SuperAdmin.
+        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation()
+            .WithTags("Users")
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
 
         // Admin: only users of their own school (never SuperAdmins). Any by-id route below answers 404 for a user the actor
         // cannot see (another school's user, or a SuperAdmin for an Admin) and 403 for a visible user it may not manage.
         api.MapGet("/users", async (UserService service, ClaimsPrincipal userPrincipal)
             => Results.Ok(await service.GetUsersAsync(TenantScope.From(userPrincipal))))
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("ListUsers")
+        .Produces<List<UserDto>>();
 
         api.MapPost("/users", async (UserCreateRequest request, UserService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -35,7 +41,10 @@ public static class UserEndpoints
                 return CreateValidationProblem(validationException);
             }
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("CreateUser")
+        .Produces<UserDto>(StatusCodes.Status201Created)
+        .ProducesValidationProblem();
 
         // Role / school / remarks edit. Permissions: UserPermissions; 400 errors are keyed "role", "schoolId" or "general".
         api.MapPut("/users/{id}", async (string id, UserUpdateRequest request, UserService service, ClaimsPrincipal userPrincipal) =>
@@ -55,7 +64,11 @@ public static class UserEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { [key] = new[] { validationException.Message } });
             }
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("UpdateUser")
+        .Produces<UserDto>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapPost("/users/{id}/active", async (string id, ActiveUserRequest request, UserService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -74,7 +87,11 @@ public static class UserEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["general"] = new[] { validationException.Message } });
             }
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("SetUserActive")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapPost("/users/{id}/reset-password", async (string id, ResetPasswordRequest request, UserService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -92,7 +109,11 @@ public static class UserEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["newPassword"] = new[] { validationException.Message } });
             }
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("ResetUserPassword")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapDelete("/users/{id}", async (string id, UserService service, ClaimsPrincipal userPrincipal) =>
         {
@@ -110,7 +131,11 @@ public static class UserEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["general"] = new[] { validationException.Message } });
             }
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("DeleteUser")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;
     }

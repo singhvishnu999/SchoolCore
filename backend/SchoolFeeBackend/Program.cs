@@ -25,7 +25,8 @@ builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Query", LogLevel.None);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+// The OpenAPI document is the frontend's API contract (frontend/openapi.json -> src/api/schema.d.ts): see OpenApiSetup.
+builder.Services.AddSwaggerGen(OpenApiSetup.Configure);
 
 // Browser origins allowed to call the API with the auth cookie. Development defaults to the Vite dev server
 // (appsettings.Development.json); production must configure Cors:AllowedOrigins (e.g. Cors__AllowedOrigins__0).
@@ -54,7 +55,8 @@ if (reverseProxyEnabled)
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-        options.ForwardLimit = 1;
+        // Number of proxy hops in front of the app (1 for a single proxy). Configurable for hosts with an extra edge layer.
+        options.ForwardLimit = Math.Max(1, builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 1);
         options.KnownProxies.Clear();
         options.KnownNetworks.Clear();
         foreach (var proxy in knownProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
@@ -79,7 +81,13 @@ if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException("A database connection string is required.");
 }
+// Accept provider URLs (postgresql://user:pass@host/db?sslmode=require) as well as Npgsql key=value strings.
+connectionString = DatabaseUrl.ToNpgsqlConnectionString(connectionString);
 
+// The request's tenant (from the authenticated user) drives SchoolFeeContext's global school filters and audit trail.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<HttpTenantContext>();
+builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<HttpTenantContext>());
 builder.Services.AddDbContext<SchoolFeeContext>(options =>
     options.UseNpgsql(connectionString)
         .EnableSensitiveDataLogging(false)
@@ -148,6 +156,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 
             var db = context.HttpContext.RequestServices.GetRequiredService<SchoolFeeContext>();
             var account = await db.AppUsers
+                // Runs while the token is being validated, before the request has a user, so the tenant filter would
+                // hide every account; this looks up exactly the token's own account by id.
+                .IgnoreQueryFilters()
                 .AsNoTracking()
                 .Where(u => u.Id == userId)
                 .Select(u => new { u.Active, u.Role, u.SchoolId, u.SecurityStamp, Revoked = db.RevokedTokens.Any(r => r.Jti == jti) })
@@ -215,6 +226,12 @@ builder.Services.AddScoped<StudentImportService>();
 
 var app = builder.Build();
 
+// Single-container deployment: the built React app is copied into wwwroot and served from the same origin as the API,
+// so the auth cookie stays first-party and no CORS setup is needed. In local development wwwroot is absent and Vite
+// serves the frontend instead.
+var spaIndexPath = app.Environment.WebRootPath is { } webRoot ? Path.Combine(webRoot, "index.html") : null;
+var serveSpa = spaIndexPath is not null && File.Exists(spaIndexPath);
+
 if (reverseProxyEnabled)
 {
     if (trustAnyProxy)
@@ -226,7 +243,7 @@ if (reverseProxyEnabled)
     app.UseForwardedHeaders();
 }
 
-if (corsOrigins.Length == 0 && !app.Environment.IsDevelopment())
+if (corsOrigins.Length == 0 && !serveSpa && !app.Environment.IsDevelopment())
 {
     app.Logger.LogWarning("Cors:AllowedOrigins is empty: browsers on other origins (e.g. the web frontend) cannot call this API. Configure Cors__AllowedOrigins__0.");
 }
@@ -243,6 +260,17 @@ app.UseExceptionHandler(errorApp =>
             await context.Response.WriteAsJsonAsync(new
             {
                 errors = new { general = new[] { ExceptionMessageMapper.ToUserMessage(validationException) } }
+            });
+            return;
+        }
+
+        // Money columns are numeric(12,2): an amount of 10,000,000,000 or more is a client error, not a server fault.
+        if (exception is DbUpdateException { InnerException: Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.NumericValueOutOfRange } })
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                errors = new { general = new[] { "An amount is too large. Amounts must be below 10,000,000,000." } }
             });
             return;
         }
@@ -279,11 +307,32 @@ else
     app.UseHttpsRedirection();
 }
 
+var spaStaticFileOptions = new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        // Vite emits content-hashed file names under /assets, so those can be cached forever; everything else
+        // (index.html in particular) must be revalidated so a new deploy is picked up immediately.
+        context.Context.Response.Headers.CacheControl =
+            context.Context.Request.Path.StartsWithSegments("/assets")
+                ? "public, max-age=31536000, immutable"
+                : "no-cache";
+    },
+};
+if (serveSpa)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles(spaStaticFileOptions);
+}
+
 app.UseAuthentication();
 app.UseAuthorization();
 // Enable antiforgery middleware required by endpoints that bind form data (IFormFile).
 app.UseAntiforgery();
 
+// Build-time OpenAPI generation (frontend: npm run generate:api) starts this app only to read endpoint metadata and has no
+// database: skip migrations and seeding then.
+if (!OpenApiSetup.IsGeneratingDocument)
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<SchoolFeeContext>();
@@ -302,9 +351,15 @@ using (var scope = app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<PasswordService>(),
             scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
     }
+
+    // Every environment: the charge types the app generates charges with (tuition, transport, admission) must exist.
+    SeedData.EnsureBuiltInChargeTypes(db, scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap"));
 }
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", environment = app.Environment.EnvironmentName }));
+app.MapGet("/api/health", () => Results.Ok(new SchoolFeeBackend.Dtos.HealthResponse("ok", app.Environment.EnvironmentName)))
+    .WithName("GetHealth")
+    .WithTags("Health")
+    .Produces<SchoolFeeBackend.Dtos.HealthResponse>();
 app.MapAuthEndpoints();
 app.MapStudentEndpoints();
 app.MapStudentChargeEndpoints();
@@ -316,6 +371,14 @@ app.MapFeeStructureEndpoints();
 app.MapDashboardEndpoints();
 app.MapAuditLogEndpoints();
 app.MapUserEndpoints();
+
+if (serveSpa)
+{
+    // Unknown /api routes must stay JSON 404s instead of falling through to the React app.
+    app.Map("/api/{**rest}", () => Results.NotFound());
+    // Client-side routes (/students, /receipt/123, ...) are handled by React Router.
+    app.MapFallbackToFile("index.html", spaStaticFileOptions);
+}
 
 app.Run();
 

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using SchoolFeeBackend.Application.Services;
+using SchoolFeeBackend.Dtos;
 using SchoolFeeBackend.Infrastructure;
 
 namespace SchoolFeeBackend.Endpoints;
@@ -23,7 +24,12 @@ public static class AuditLogEndpoints
 
             return Results.Ok(await service.GetAuditLogPageAsync(scope, page, pageSize, table, recordId));
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("ListAuditLog")
+        .WithTags("Audit log")
+        .Produces<PagedResult<AuditLogEntryDto>>()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
         return app;
     }
 }

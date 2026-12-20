@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { ChangePasswordDialog } from '@/components/auth/ChangePasswordDialog'
 import { getErrorMessage } from '@/lib/errors'
@@ -24,6 +25,7 @@ function ApiProblemToast({ problem, onClose }: { problem: any; onClose: () => vo
 
 export function Topbar({ title, onToggleSidebar }: { title: string; onToggleSidebar: () => void }) {
   const { user, logout } = useAuth()
+  const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [apiProblem, setApiProblem] = useState<any | null>(null)
@@ -100,7 +102,12 @@ export function Topbar({ title, onToggleSidebar }: { title: string; onToggleSide
             </button>
             <button
               role="menuitem"
-              onClick={logout}
+              onClick={() => {
+                logout()
+                // Go to the login page without a "from" location: the next person to sign in (possibly another user or
+                // school) starts on the dashboard instead of being sent to the page the previous user was on.
+                navigate('/login', { replace: true })
+              }}
               className="w-full text-left px-3 py-2 text-sm text-ledger-rust hover:bg-ledger-paperDark"
             >
               Log out

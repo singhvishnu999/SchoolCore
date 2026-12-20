@@ -10,10 +10,14 @@ public static class TransportFeeEndpoints
 {
     public static WebApplication MapTransportFeeEndpoints(this WebApplication app)
     {
-        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
+        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation()
+            .WithTags("Transport fees")
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         api.MapGet("/transport-fees", async (TransportFeeService service, ClaimsPrincipal userPrincipal)
-            => Results.Ok(await service.GetTransportFeesAsync(TenantScope.From(userPrincipal))));
+            => Results.Ok(await service.GetTransportFeesAsync(TenantScope.From(userPrincipal))))
+            .WithName("ListTransportFees")
+            .Produces<List<TransportFeeDto>>();
 
         // schoolId in the body: SuperAdmin picks the school; anyone else may only name their own school (else 403).
         api.MapPost("/transport-fees", async (TransportFeeCreateRequest request, TransportFeeService service, ClaimsPrincipal userPrincipal) =>
@@ -30,14 +34,23 @@ public static class TransportFeeEndpoints
 
             return Results.Created("/api/transport-fees", await service.CreateTransportFeeAsync(scope.SchoolId, request));
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("CreateTransportFee")
+        .Produces<TransportFeeDto>(StatusCodes.Status201Created)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status403Forbidden);
 
         api.MapPut("/transport-fees/{id}", async (string id, TransportFeeUpdateRequest request, TransportFeeService service, ClaimsPrincipal userPrincipal) =>
         {
             var dto = await service.UpdateTransportFeeAsync(id, request, TenantScope.From(userPrincipal));
             return dto is not null ? Results.Ok(dto) : Results.NotFound();
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("UpdateTransportFee")
+        .Produces<TransportFeeDto>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;
     }

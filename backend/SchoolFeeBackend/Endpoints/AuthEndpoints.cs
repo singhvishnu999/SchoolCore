@@ -49,21 +49,27 @@ public static class AuthEndpoints
             }
 
             AppendAuthCookie(httpContext, response.Token, jwtSettings, app.Environment.IsDevelopment());
-            return Results.Ok(new { user = response.User });
+            return Results.Ok(new AuthUserResponse(response.User));
         })
         .AddRequestValidation()
         .WithName("Login")
-        .WithTags("Authentication");
+        .WithTags("Authentication")
+        .Produces<AuthUserResponse>()
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         app.MapGet("/api/auth/me", async Task<IResult> (ClaimsPrincipal user, AuthService authService) =>
         {
             var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
             var authUser = string.IsNullOrWhiteSpace(userId) ? null : await authService.GetAuthUserAsync(userId);
-            return authUser is null ? Results.Unauthorized() : Results.Ok(new { user = authUser });
+            return authUser is null ? Results.Unauthorized() : Results.Ok(new AuthUserResponse(authUser));
         })
         .RequireAuthorization()
         .WithName("GetCurrentUser")
-        .WithTags("Authentication");
+        .WithTags("Authentication")
+        .Produces<AuthUserResponse>()
+        .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         app.MapPost("/api/auth/change-password", async Task<IResult> (ChangePasswordRequest request, ClaimsPrincipal user, AuthService authService, RateLimitService rateLimitService, HttpContext httpContext, JwtSettings jwtSettings) =>
         {
@@ -92,7 +98,11 @@ public static class AuthEndpoints
         .RequireAuthorization()
         .AddRequestValidation()
         .WithName("ChangePassword")
-        .WithTags("Authentication");
+        .WithTags("Authentication")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         app.MapPost("/api/auth/logout", async (HttpContext httpContext, AuthService authService, JwtSettings jwtSettings) =>
         {
@@ -115,10 +125,11 @@ public static class AuthEndpoints
                 Path = "/",
             });
 
-            return Results.Ok(new { success = true });
+            return Results.Ok(new SuccessResponse(true));
         })
         .WithName("Logout")
-        .WithTags("Authentication");
+        .WithTags("Authentication")
+        .Produces<SuccessResponse>();
 
         return app;
     }

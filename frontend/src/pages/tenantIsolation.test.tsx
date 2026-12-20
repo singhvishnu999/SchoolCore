@@ -14,6 +14,7 @@ import { ChargeRulesPage } from './ChargeRulesPage'
 import { FeeStructuresPage } from './FeeStructuresPage'
 import { TransportFeesPage } from './TransportFeesPage'
 import { ImportStudentsPage } from './ImportStudentsPage'
+import { aChargeRule, aFeeStructure, aSchool, aStudent, aTransportFee } from '@/test/fixtures'
 
 vi.mock('@/api')
 vi.mock('xlsx', () => ({ read: () => { throw new Error('not parsed in tests') }, utils: {} }))
@@ -21,8 +22,8 @@ vi.mock('xlsx', () => ({ read: () => { throw new Error('not parsed in tests') },
 const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
-const OWN_SCHOOL = { id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active' }
-const OTHER_SCHOOL = { id: 'school-2', name: 'Hill Top School', academicYearStartMonth: 4, currentAcademicYear: '2031-32', status: 'Active' }
+const OWN_SCHOOL = aSchool({ id: 'school-1', name: 'Green Valley Academy', academicYearStartMonth: 4, currentAcademicYear: '2026-27', status: 'Active', receiptPrefix: '' })
+const OTHER_SCHOOL = aSchool({ id: 'school-2', name: 'Hill Top School', academicYearStartMonth: 4, currentAcademicYear: '2031-32', status: 'Active', receiptPrefix: '' })
 
 const classes = [
   { id: 'c1', schoolId: 'school-1', name: 'Class 1', sortOrder: 1 },
@@ -56,14 +57,14 @@ beforeEach(() => {
   vi.mocked(schoolsApi.list).mockResolvedValue([OWN_SCHOOL, OTHER_SCHOOL])
   vi.mocked(studentsApi.classes).mockResolvedValue(classes)
   vi.mocked(studentsApi.listPaged).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 25 })
-  vi.mocked(studentsApi.create).mockResolvedValue({})
+  vi.mocked(studentsApi.create).mockResolvedValue(aStudent())
   vi.mocked(transportFeesApi.list).mockResolvedValue([])
-  vi.mocked(transportFeesApi.create).mockResolvedValue({})
+  vi.mocked(transportFeesApi.create).mockResolvedValue(aTransportFee())
   vi.mocked(feeStructuresApi.list).mockResolvedValue([])
-  vi.mocked(feeStructuresApi.create).mockResolvedValue({})
+  vi.mocked(feeStructuresApi.create).mockResolvedValue(aFeeStructure())
   vi.mocked(studentsApi.bulkMonthlyTuition).mockResolvedValue({ createdCount: 0, skippedAlreadyExists: 0, skippedNoFeeStructure: 0 })
   vi.mocked(chargeRulesApi.list).mockResolvedValue([])
-  vi.mocked(chargeRulesApi.create).mockResolvedValue({})
+  vi.mocked(chargeRulesApi.create).mockResolvedValue(aChargeRule())
   vi.mocked(chargeTypesApi.list).mockResolvedValue([{ id: 'type-exam', name: 'Exam Fee', isRecurringMonthly: false }])
   vi.mocked(studentsApi.import).mockResolvedValue({ importedCount: 1, failedCount: 0, errors: [], dryRun: true })
 })
@@ -132,8 +133,8 @@ describe('ChargeRulesPage', () => {
 describe('FeeStructuresPage', () => {
   it('Admin: no school pickers or column, other schools filtered out, no schoolId on create or bulk', async () => {
     vi.mocked(feeStructuresApi.list).mockResolvedValue([
-      { id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 1000 },
-      { id: 'f2', schoolId: 'school-2', classId: 'c2', className: 'Other Class', monthlyTuitionFee: 9999 },
+      aFeeStructure({ id: 'f1', schoolId: 'school-1', classId: 'c1', className: 'Class 1', monthlyTuitionFee: 1000 }),
+      aFeeStructure({ id: 'f2', schoolId: 'school-2', classId: 'c2', className: 'Other Class', monthlyTuitionFee: 9999 }),
     ])
     signIn('Admin')
     renderWithProviders(<FeeStructuresPage />, { route: '/fee-structures' })
@@ -157,7 +158,7 @@ describe('FeeStructuresPage', () => {
 
   it('SuperAdmin: school pickers and a School column', async () => {
     vi.mocked(feeStructuresApi.list).mockResolvedValue([
-      { id: 'f2', schoolId: 'school-2', classId: 'c2', className: 'Other Class', monthlyTuitionFee: 9999 },
+      aFeeStructure({ id: 'f2', schoolId: 'school-2', classId: 'c2', className: 'Other Class', monthlyTuitionFee: 9999 }),
     ])
     signIn('SuperAdmin')
     renderWithProviders(<FeeStructuresPage />, { route: '/fee-structures' })

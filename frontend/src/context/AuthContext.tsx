@@ -67,6 +67,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (status === 429) {
         throw new Error('Too many failed login attempts. Please wait 10 minutes and try again.')
       }
+      // No HTTP status means the request never got an answer (server down, network or browser policy block):
+      // don't tell the user their password is wrong.
+      if (status === undefined && !error?.problem && !error?.validation) {
+        throw new Error('Could not reach the server. Check your connection and try again.')
+      }
+      if (typeof status === 'number' && status >= 500) {
+        throw new Error('The server had a problem signing you in. Please try again in a moment.')
+      }
       const message = error?.problem?.detail || error?.validation?.message || 'Invalid username or password.'
       throw new Error(message)
     }

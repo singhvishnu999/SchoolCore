@@ -69,6 +69,6 @@ public class FeeClockTests
         var payment = await CreatePaymentAsync(_factory.Admin, studentId, 10);
         var date = payment.GetProperty("paymentDate").GetString();
         // Allow for the test straddling IST midnight.
-        Assert.Contains(date, new[] { Today(), SchoolFeeBackend.Application.Services.SchoolClock.ToIsoDate(DateTimeOffset.UtcNow.AddMinutes(-1)) });
+        Assert.Contains(date, new[] { Today(), SchoolFeeBackend.Application.Services.IsoDate.ToText(SchoolFeeBackend.Application.Services.SchoolClock.ToBusinessDate(DateTimeOffset.UtcNow.AddMinutes(-1))) });
     }
 }

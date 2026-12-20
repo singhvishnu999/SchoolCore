@@ -38,13 +38,14 @@ describe('apiClient response interceptor', () => {
   })
 
   describe('401 Unauthorized', () => {
-    it('clears auth storage and redirects to /login', async () => {
-      stubLocation('/students')
+    it('signs the app out without a full-page reload, so the login can return to the current page', async () => {
+      stubLocation('/students/stu-1')
 
       await expect(apiClient.get('/students', { adapter: failWith(401, { title: 'Unauthorized', status: 401 }) })).rejects.toBeDefined()
 
+      // The logout event clears the user; ProtectedRoute then navigates to /login with { from } (see router.test.tsx).
       expect(logoutListener).toHaveBeenCalledTimes(1)
-      expect(assign).toHaveBeenCalledWith('/login')
+      expect(assign).not.toHaveBeenCalled()
     })
 
     it('clears auth storage but does not redirect when already on /login', async () => {

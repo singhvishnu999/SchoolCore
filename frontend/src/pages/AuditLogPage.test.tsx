@@ -5,6 +5,7 @@ import { auditLogApi } from '@/api'
 import { makeAuth, makeUser, renderWithProviders, type MockAuth } from '@/test/utils'
 import type { AuditLogEntry, PagedResult } from '@/types'
 import { AUDIT_PAGE_SIZE, AuditLogPage } from './AuditLogPage'
+import { anAuditEntry } from '@/test/fixtures'
 
 vi.mock('@/api')
 
@@ -12,7 +13,7 @@ const authState = vi.hoisted(() => ({ current: null as unknown as MockAuth }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => authState.current }))
 
 function entry(n: number, tableName = 'Payments'): AuditLogEntry {
-  return { id: `a${n}`, schoolId: 'school-1', tableName, recordId: `r${n}`, field: `field-${n}`, changedBy: 'admin', changedAt: '2026-12-01T10:00:00Z' }
+  return anAuditEntry({ id: `a${n}`, schoolId: 'school-1', tableName, recordId: `r${n}`, field: `field-${n}`, changedBy: 'admin', changedAt: '2026-12-01T10:00:00Z' })
 }
 
 /** 120 entries => 3 pages of 50. */
@@ -75,5 +76,10 @@ describe('AuditLogPage', () => {
     vi.mocked(auditLogApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: AUDIT_PAGE_SIZE })
     renderWithProviders(<AuditLogPage />, { route: '/audit-log' })
     expect(await screen.findByText('No corrections logged yet')).toBeInTheDocument()
+  })
+
+  it('suggests the table name as the API stores it (the filter is an exact, case-sensitive match)', async () => {
+    renderWithProviders(<AuditLogPage />, { route: '/audit-log' })
+    expect(await screen.findByLabelText('Table')).toHaveAttribute('placeholder', 'e.g. payments (optional)')
   })
 })

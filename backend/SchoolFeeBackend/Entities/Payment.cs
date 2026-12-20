@@ -9,7 +9,7 @@ public class Payment
     public int AdmissionNo { get; set; }
     public string ClassName { get; set; } = default!;
     public string ReceiptNo { get; set; } = default!;
-    public string PaymentDate { get; set; } = default!;
+    public DateOnly PaymentDate { get; set; }
     public decimal AmountReceived { get; set; }
     public decimal ConcessionGiven { get; set; }
     public string Mode { get; set; } = default!;

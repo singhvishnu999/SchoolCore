@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { dashboardsApi } from '@/api'
 import { StatCard } from '@/components/common/StatCard'
+import { SetupChecklist } from '@/components/schoolSetup/SetupChecklist'
 import { ErrorState, LoadingBlock } from '@/components/common/States'
 import { formatCurrency, formatMonth } from '@/lib/utils'
 import { useTenantKey } from '@/lib/tenant'
@@ -18,6 +19,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <SetupChecklist />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Active Students" value={String(data.studentCount)} accent="ink" />
         <StatCard label="Total Due (YTD)" value={formatCurrency(data.totalDue)} sublabel="Charges due to date" accent="ink" />

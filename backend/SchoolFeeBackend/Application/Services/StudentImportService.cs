@@ -22,6 +22,7 @@ public class StudentImportService
 
     private const long MaxFileSizeBytes = 10 * 1024 * 1024;
     private const int MaxDataRows = 5000;
+    private static readonly string[] AllowedStatuses = { "Active", "Left", "Alumni" };
 
     /// <summary>
     /// Validates every row first (required fields, class, duplicates within the file and against the school's existing
@@ -113,7 +114,7 @@ public class StudentImportService
                     {
                         headerMap["Class"] = colIndex;
                     }
-                    else if (NormalizeHeader(rawValue) == NormalizeHeader("Transport (Yes/No)") && !headerMap.ContainsKey("TransportOpted"))
+                    else if (ContainsHeader(normalizedValue, new[] { "Transport (Yes/No)", "Transport", "Transport Opted", "TransportOpted" }) && !headerMap.ContainsKey("TransportOpted"))
                     {
                         headerMap["TransportOpted"] = colIndex;
                     }
@@ -176,6 +177,14 @@ public class StudentImportService
             .Where(c => c.SchoolId == schoolId)
             .ToListAsync();
 
+        // Transport areas are matched like class names (trimmed, case-insensitive) and stored with the fee list's
+        // spelling, because charge generation looks the area up exactly: an unmatched area silently got no transport fee.
+        var transportAreas = await _db.TransportFees
+            .AsNoTracking()
+            .Where(t => t.SchoolId == schoolId)
+            .Select(t => t.Area)
+            .ToListAsync();
+
         // Loaded once for the whole file (not per row): duplicate checks and charge generation inputs.
         var existingStudents = await _db.Students
             .AsNoTracking()
@@ -191,6 +200,7 @@ public class StudentImportService
         var identityRowsInFile = new Dictionary<string, int>(StringComparer.Ordinal);
 
         var validRows = new List<(StudentCreateRequest Request, ClassRoom ClassRoom)>();
+        var today = _studentService.Today;
         var failed = 0;
         var errors = new List<string>();
 
@@ -235,17 +245,6 @@ public class StudentImportService
                 return null;
             }
 
-            static string? NormalizeDate(string? value)
-            {
-                if (string.IsNullOrWhiteSpace(value))
-                    return value;
-
-                var formats = new[] { "yyyy-MM-dd", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy", "dd.MM.yyyy", "d.M.yyyy" };
-                return DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-                    ? parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                    : value;
-            }
-
             for (var rowIndex = headerRowIndex + 1; rowIndex < table.Rows.Count; rowIndex++)
             {
                 var row = table.Rows[rowIndex];
@@ -258,7 +257,9 @@ public class StudentImportService
                     var className = GetString(headerMap, row, "Class");
                     var transportOptedString = GetString(headerMap, row, "TransportOpted");
                     var transportArea = GetString(headerMap, row, "TransportArea");
-                    var dob = NormalizeDate(GetString(headerMap, row, "Dob"));
+                    // A real Excel date cell arrives as a DateTime (GetString writes it yyyy-MM-dd); text is read by
+                    // StudentDates.TryParseLenient. A bare number (a date cell that lost its date format) is rejected.
+                    var dobText = GetString(headerMap, row, "Dob");
                     var fatherName = GetString(headerMap, row, "FatherName");
                     var motherName = GetString(headerMap, row, "MotherName");
                     var gender = GetString(headerMap, row, "Gender");
@@ -266,12 +267,20 @@ public class StudentImportService
                     var contactNo = GetString(headerMap, row, "ContactNo");
                     var statusText = GetString(headerMap, row, "Status");
 
-                    if (string.IsNullOrWhiteSpace(admissionNoText) && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dob) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(statusText))
+                    if (string.IsNullOrWhiteSpace(admissionNoText) && string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(className) && string.IsNullOrWhiteSpace(transportOptedString) && string.IsNullOrWhiteSpace(transportArea) && string.IsNullOrWhiteSpace(dobText) && string.IsNullOrWhiteSpace(fatherName) && string.IsNullOrWhiteSpace(motherName) && string.IsNullOrWhiteSpace(gender) && string.IsNullOrWhiteSpace(address) && string.IsNullOrWhiteSpace(contactNo) && string.IsNullOrWhiteSpace(statusText))
                     {
                         continue;
                     }
 
-                    var status = string.IsNullOrWhiteSpace(statusText) ? "Active" : statusText;
+                    // Stored in the exact spelling the app filters on ("active" was saved as-is and then missing from
+                    // the Active student list, dashboards and bulk tuition).
+                    var status = string.IsNullOrWhiteSpace(statusText) ? "Active" : AllowedStatuses.FirstOrDefault(s => string.Equals(s, statusText, StringComparison.OrdinalIgnoreCase));
+                    if (status is null)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Status '{statusText}' is not valid. Use {string.Join(", ", AllowedStatuses)}");
+                        continue;
+                    }
 
                     if (!admissionNo.HasValue || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(className))
                     {
@@ -289,9 +298,64 @@ public class StudentImportService
                         continue;
                     }
 
+                    // Same limits as the student form, so an imported student can be edited and saved later.
+                    if (name.Length is < 2 or > 200)
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Name must be between 2 and 200 characters");
+                        continue;
+                    }
+
+                    if (contactNo is { Length: > 20 })
+                    {
+                        failed++;
+                        errors.Add($"Row {rowNumber}: Contact No must be at most 20 characters");
+                        continue;
+                    }
+
+                    string? dob = null;
+                    if (!string.IsNullOrWhiteSpace(dobText))
+                    {
+                        if (!StudentDates.TryParseLenient(dobText, out var birthDate))
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Date of birth '{dobText}' is not a valid date. Use {StudentDates.AcceptedFormats}");
+                            continue;
+                        }
+
+                        if (birthDate > today)
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Date of birth '{dobText}' is in the future");
+                            continue;
+                        }
+
+                        dob = IsoDate.ToText(birthDate);
+                    }
+
                     var transportOpted = transportOptedString?.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase) == true
                         || transportOptedString?.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) == true
                         || transportOptedString?.Trim().Equals("1", StringComparison.OrdinalIgnoreCase) == true;
+
+                    if (transportOpted)
+                    {
+                        if (string.IsNullOrWhiteSpace(transportArea))
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Transport area is required when transport is Yes");
+                            continue;
+                        }
+
+                        var matchedArea = transportAreas.FirstOrDefault(a => string.Equals(a?.Trim(), transportArea.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (matchedArea is null)
+                        {
+                            failed++;
+                            errors.Add($"Row {rowNumber}: Transport area '{transportArea}' not found in the school's transport fees");
+                            continue;
+                        }
+
+                        transportArea = matchedArea;
+                    }
 
                     var normalizedClassName = className.Trim();
                     var classRoom = schoolClasses.FirstOrDefault(c => string.Equals(c.Id, normalizedClassName, StringComparison.OrdinalIgnoreCase))

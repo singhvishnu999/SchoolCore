@@ -34,7 +34,7 @@ function AuditLogContent() {
           <input
             id="audit-table"
             className="field-input sm:w-64"
-            placeholder="e.g. Payments (optional)"
+            placeholder="e.g. payments (optional)"
             value={tableInput}
             onChange={(e) => {
               setTableInput(e.target.value)

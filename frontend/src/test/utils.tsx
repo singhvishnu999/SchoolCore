@@ -33,7 +33,7 @@ export function makeUser(role: Role, overrides: Partial<AuthUser> = {}): AuthUse
     username: `${role.toLowerCase()}.user`,
     role,
     schoolId: role === 'SuperAdmin' ? null : 'school-1',
-    schoolName: role === 'SuperAdmin' ? undefined : 'Green Valley Academy',
+    schoolName: role === 'SuperAdmin' ? null : 'Green Valley Academy',
     currentAcademicYear: role === 'SuperAdmin' ? null : '2026-27',
     ...overrides,
   }

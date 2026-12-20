@@ -1,0 +1,20 @@
+{
+  "name": "schoolcore-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Playwright end-to-end tests for SchoolCore (API + React app against a throwaway PostgreSQL database).",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report",
+    "drop-stale-dbs": "node scripts/drop-stale-dbs.cjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^20.19.0",
+    "@types/pg": "^8.11.0",
+    "pg": "^8.13.0",
+    "typescript": "^5.5.4",
+    "xlsx": "^0.18.5"
+  }
+}

@@ -10,7 +10,9 @@ public static class PaymentEndpoints
 {
     public static WebApplication MapPaymentEndpoints(this WebApplication app)
     {
-        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation();
+        var api = app.MapGroup("/api").RequireAuthorization().AddRequestValidation()
+            .WithTags("Payments")
+            .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         // A student or payment of another school answers 404, exactly like an unknown id.
         api.MapPost("/payments", async (PaymentCreateRequest request, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
@@ -26,13 +28,31 @@ public static class PaymentEndpoints
             request = request with { ReceivedBy = userPrincipal.Identity?.Name ?? request.ReceivedBy };
             var payment = await paymentService.CreatePaymentAsync(request, TenantScope.From(userPrincipal));
             return payment is not null ? Results.Created($"/api/payments/{payment.Id}", PaymentService.ToDto(payment)) : Results.NotFound();
-        });
+        })
+        .WithName("CreatePayment")
+        .Produces<PaymentDto>(StatusCodes.Status201Created)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapGet("/payments/{id}", async (string id, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
         {
             var payment = await paymentService.GetPaymentAsync(id, TenantScope.From(userPrincipal));
             return payment is not null ? Results.Ok(PaymentService.ToDto(payment)) : Results.NotFound();
-        });
+        })
+        .WithName("GetPayment")
+        .Produces<PaymentDto>()
+        .ProducesProblem(StatusCodes.Status404NotFound);
+
+        // Everything the printed receipt shows (school letterhead, father's name, what each allocation settled, balance).
+        api.MapGet("/payments/{id}/receipt", async (string id, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
+        {
+            var receipt = await paymentService.GetReceiptAsync(id, TenantScope.From(userPrincipal));
+            return receipt is not null ? Results.Ok(receipt) : Results.NotFound();
+        })
+        .WithName("GetPaymentReceipt")
+        .Produces<ReceiptDto>()
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         api.MapPost("/payments/{id}/void", async (string id, PaymentVoidRequest request, PaymentService paymentService, ClaimsPrincipal userPrincipal) =>
         {
@@ -40,7 +60,12 @@ public static class PaymentEndpoints
             var success = await paymentService.VoidPaymentAsync(id, request, TenantScope.From(userPrincipal));
             return success ? Results.NoContent() : Results.NotFound();
         })
-        .RequireAuthorization("RequireAdminOrSuperAdmin");
+        .RequireAuthorization("RequireAdminOrSuperAdmin")
+        .WithName("VoidPayment")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;
     }

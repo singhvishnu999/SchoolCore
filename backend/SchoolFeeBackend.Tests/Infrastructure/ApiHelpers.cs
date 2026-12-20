@@ -11,8 +11,13 @@ public static class ApiHelpers
 
     public static int NextAdmissionNo() => Interlocked.Increment(ref _nextAdmissionNo);
 
+    private static int _nextReceiptPrefix = 0;
+
+    /// <summary>A receipt prefix no other test uses (schools' prefixes are unique): "T" + 5 digits.</summary>
+    public static string UniqueReceiptPrefix() => $"T{Interlocked.Increment(ref _nextReceiptPrefix):D5}";
+
     /// <summary>Today's business date (IST, yyyy-MM-dd), the same clock the app uses when not frozen.</summary>
-    public static string Today() => SchoolFeeBackend.Application.Services.SchoolClock.System.TodayIso();
+    public static string Today() => SchoolFeeBackend.Application.Services.IsoDate.ToText(SchoolFeeBackend.Application.Services.SchoolClock.System.Today);
 
     /// <summary>
     /// Creates a student in the seeded school via the API. Nursery has a fee structure (500/month), so the student
@@ -138,4 +143,10 @@ public sealed record Ledger(List<LedgerCharge> Charges, List<LedgerPayment> Paym
         var applied = AppliedByCharge();
         return ActiveCharges.Sum(c => Math.Max(0, c.Amount - applied.GetValueOrDefault(c.Id)));
     }
+}
+
+public static class StudentChargeTestExtensions
+{
+    /// <summary>The charge's due date as the API writes it (yyyy-MM-dd).</summary>
+    public static string Due(this SchoolFeeBackend.Entities.StudentCharge charge) => SchoolFeeBackend.Application.Services.IsoDate.ToText(charge.DueDate);
 }

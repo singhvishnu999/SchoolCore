@@ -5,9 +5,11 @@ namespace SchoolFeeBackend.Tests.Unit;
 
 public class FeeBalanceTests
 {
-    private const string Today = "2026-12-06";
+    private static readonly DateOnly Today = new(2026, 12, 6);
 
-    private static StudentCharge Charge(string id, decimal amount, string? dueDate) => new()
+    private static DateOnly D(string iso) => DateOnly.ParseExact(iso, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static StudentCharge Charge(string id, decimal amount, string dueDate) => new()
     {
         Id = id,
         SchoolId = "s",
@@ -15,7 +17,7 @@ public class FeeBalanceTests
         ChargeTypeId = "ct",
         ChargeTypeName = "Tuition",
         Amount = amount,
-        DueDate = dueDate!,
+        DueDate = D(dueDate),
         AcademicYear = "2026-27",
     };
 
@@ -25,27 +27,16 @@ public class FeeBalanceTests
     [InlineData("2025-01-01", true)]
     [InlineData("2026-12-07", false)]  // tomorrow
     [InlineData("2027-03-05", false)]
-    [InlineData("2026-12-06T23:59:59", true)] // ISO prefix with time
-    [InlineData("2026-12-07T00:00:00", false)]
-    public void IsDueBy_compares_iso_dates(string dueDate, bool expected)
-        => Assert.Equal(expected, FeeBalance.IsDueBy(dueDate, Today));
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("not a date")]
-    [InlineData("31/31/2026")]
-    public void IsDueBy_treats_missing_or_malformed_due_date_as_due(string? dueDate)
-        => Assert.True(FeeBalance.IsDueBy(dueDate, Today));
+    [InlineData("2027-01-01", false)]  // next calendar year
+    public void IsDueBy_compares_dates(string dueDate, bool expected)
+        => Assert.Equal(expected, FeeBalance.IsDueBy(D(dueDate), Today));
 
     [Fact]
-    public void IsDueBy_parses_non_iso_dates()
+    public void IsDueBy_compares_real_dates_across_a_year_boundary()
     {
-        var past = new DateTime(2026, 1, 15).ToString("d");
-        var future = new DateTime(2027, 6, 15).ToString("d");
-        Assert.True(FeeBalance.IsDueBy(past, Today));
-        Assert.False(FeeBalance.IsDueBy(future, Today));
+        // As text "2027-01-05" > "2026-12-31" happened to sort right; as dates it is the calendar that decides.
+        Assert.True(FeeBalance.IsDueBy(new DateOnly(2026, 12, 31), new DateOnly(2027, 1, 1)));
+        Assert.False(FeeBalance.IsDueBy(new DateOnly(2027, 1, 5), new DateOnly(2026, 12, 31)));
     }
 
     [Fact]
@@ -63,17 +54,6 @@ public class FeeBalanceTests
 
         Assert.Equal(1000m, due);
         Assert.Equal(1000m, balance);
-    }
-
-    [Fact]
-    public void DueToDate_counts_malformed_due_date_as_due()
-    {
-        var charges = new[] { Charge("a", 300, null), Charge("b", 200, "garbage"), Charge("c", 100, "2099-01-01") };
-
-        var (due, balance) = FeeBalance.DueToDate(charges, new Dictionary<string, decimal>(), Today);
-
-        Assert.Equal(500m, due);
-        Assert.Equal(500m, balance);
     }
 
     [Fact]

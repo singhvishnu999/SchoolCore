@@ -1,0 +1,14 @@
+.git
+.github
+**/node_modules
+**/bin
+**/obj
+**/dist
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/*.user
+backend/.buildlock
+backend/SchoolFeeBackend.Tests
+backend/SchoolFeeBackend/appsettings.Development.json
+TestResults

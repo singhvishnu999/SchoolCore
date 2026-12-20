@@ -28,6 +28,9 @@ export function ImportStudentsPage() {
   const superAdmin = isSuperAdmin(user)
   const [schoolId, setSchoolId] = useState('')
   const [previewRows, setPreviewRows] = useState<any[] | null>(null)
+  // Bumped by Reset to remount the file input: clearing only the state would leave the old file name showing, and
+  // choosing that same file again would then fire no change event.
+  const [fileInputKey, setFileInputKey] = useState(0)
   const tenantKey = useTenantKey()
   const { data: schools } = useQuery({ queryKey: ['schools', tenantKey], queryFn: schoolsApi.list, enabled: superAdmin })
 
@@ -59,7 +62,10 @@ export function ImportStudentsPage() {
     onSuccess: (data) => {
       setResult(data)
       setDryRun(null)
-      if (data.importedCount > 0) queryClient.invalidateQueries({ queryKey: ['students'] })
+      if (data.importedCount > 0) {
+        queryClient.invalidateQueries({ queryKey: ['students'] })
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      }
     },
   })
 
@@ -109,10 +115,11 @@ export function ImportStudentsPage() {
 
         <div>
           <label htmlFor="import-file" className="field-label">Excel file (.xlsx/.xls)</label>
-          <input id="import-file" type="file" accept=".xlsx,.xls" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setPreviewRows(null); resetFlow(); if (f) parseFileForPreview(f) }} />
+          <input key={fileInputKey} id="import-file" type="file" accept=".xlsx,.xls" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setPreviewRows(null); resetFlow(); if (f) parseFileForPreview(f) }} />
         </div>
 
-        {previewRows && (
+        {/* An empty sheet (or headers only) has no rows: nothing to preview, and previewRows[0] would be undefined. */}
+        {previewRows && previewRows.length > 0 && (
           <div className="p-3 rounded bg-white/80 border">
             <p className="font-medium mb-2">Preview (first {previewRows.length} rows)</p>
             <div className="overflow-x-auto">
@@ -179,7 +186,7 @@ export function ImportStudentsPage() {
           <button className="btn-gold" onClick={() => importMutation.mutate()} disabled={!canConfirm || busy}>
             {importMutation.isPending ? 'Importing…' : 'Confirm import'}
           </button>
-          <button className="btn-secondary" onClick={() => { setFile(null); setPreviewRows(null); setSchoolId(''); resetFlow() }}>Reset</button>
+          <button className="btn-secondary" onClick={() => { setFile(null); setPreviewRows(null); setSchoolId(''); setFileInputKey((k) => k + 1); resetFlow() }}>Reset</button>
         </div>
       </div>
     </div>

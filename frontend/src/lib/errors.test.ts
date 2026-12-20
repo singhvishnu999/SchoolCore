@@ -23,6 +23,11 @@ describe('getErrorMessage', () => {
     expect(getErrorMessage({ response: { status: 400, data: { title: 'x', errors: { '': ['You cannot disable yourself.'] } } } })).toBe('You cannot disable yourself.')
   })
 
+  it("reads the API's { error } bodies (500 handler, missing import file) wrapped as problem.detail", () => {
+    expect(getErrorMessage({ problem: { detail: { error: 'The operation could not be completed.' } } })).toBe('The operation could not be completed.')
+    expect(getErrorMessage({ response: { status: 400, data: { error: 'File is required.' } } })).toBe('File is required.')
+  })
+
   it('falls back to the ProblemDetails title', () => {
     expect(getErrorMessage({ problem: { title: 'Forbidden', status: 403 } })).toBe('Forbidden')
   })

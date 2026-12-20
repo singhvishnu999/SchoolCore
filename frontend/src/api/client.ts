@@ -12,10 +12,9 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
+      // Signs the app out (AuthProvider clears the user and the cache); ProtectedRoute then sends the user to /login
+      // remembering the current page. A full-page redirect here would lose that page (and any form in progress).
       clearAuthStorage()
-      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-        window.location.assign('/login')
-      }
     }
     // Normalize ProblemDetails / validation responses into a consistent shape
     const resp = error.response?.data
